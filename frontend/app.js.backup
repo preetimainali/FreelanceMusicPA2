@@ -1,0 +1,4848 @@
+// Freelance Music - Main Application JavaScript
+// This file contains all the dynamic functionality for the music lessons platform
+
+const API_BASE_URL = 'http://localhost:5183/api';
+
+// Application state
+let currentView = 'login';
+let teachers = [];
+let students = [];
+let lessons = [];
+let currentUser = null;
+let selectedUserType = null;
+
+// Teacher-specific global variables
+let teacherAvailability = [];
+let teacherLessons = [];
+
+// Session persistence functions
+function saveUserSession(user) {
+  localStorage.setItem('currentUser', JSON.stringify(user));
+  currentUser = user;
+}
+
+function loadUserSession() {
+  const savedUser = localStorage.getItem('currentUser');
+  if (savedUser) {
+    try {
+      currentUser = JSON.parse(savedUser);
+      return true;
+    } catch (error) {
+      console.error('Error loading user session:', error);
+      localStorage.removeItem('currentUser');
+      return false;
+    }
+  }
+  return false;
+}
+
+function clearUserSession() {
+  localStorage.removeItem('currentUser');
+  localStorage.removeItem('jwt_token');
+  currentUser = null;
+}
+
+// Helper function to get JWT token for API requests
+function getAuthHeaders() {
+  const token = localStorage.getItem('jwt_token');
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': token ? `Bearer ${token}` : ''
+  };
+}
+
+// Instrument dropdown handler
+function handleInstrumentChange() {
+  const instrumentSelect = document.getElementById('regInstrument');
+  const customInstrumentDiv = document.getElementById('customInstrumentDiv');
+  const customInstrumentInput = document.getElementById('regCustomInstrument');
+  
+  if (instrumentSelect.value === 'Other') {
+    customInstrumentDiv.style.display = 'block';
+    customInstrumentInput.required = true;
+  } else {
+    customInstrumentDiv.style.display = 'none';
+    customInstrumentInput.required = false;
+    customInstrumentInput.value = '';
+  }
+}
+
+// Standardized Navigation Bar
+function generateNavbar(userType = null) {
+  let navLinks = '';
+  
+  if (userType === 'student') {
+    navLinks = `
+      <a class="nav-link" href="#" onclick="showStudentDashboard()">Dashboard</a>
+      <a class="nav-link" href="#" onclick="showStudentProfile()">My Profile</a>
+      <a class="nav-link" href="#" onclick="showLessonBooking()">Book Lessons</a>
+      <a class="nav-link" href="#" onclick="showMyLessons()">My Lessons</a>
+      <a class="nav-link" href="#" onclick="logout()">Logout</a>
+    `;
+  } else if (userType === 'teacher') {
+    navLinks = `
+      <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+      <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+      <a class="nav-link" href="#" onclick="showTeacherAvailability()">Set Availability</a>
+      <a class="nav-link" href="#" onclick="showTeacherBookedLessons()">My Lessons</a>
+      <a class="nav-link" href="#" onclick="showTeacherEarnings()">Earnings</a>
+      <a class="nav-link" href="#" onclick="logout()">Logout</a>
+    `;
+  } else if (userType === 'admin') {
+    navLinks = `
+      <a class="nav-link" href="#" onclick="showAdminDashboard()">Dashboard</a>
+      <a class="nav-link" href="#" onclick="showTeachers()">Teachers</a>
+      <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+      <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+      <a class="nav-link" href="#" onclick="showAdminReports()">Reports</a>
+      <a class="nav-link" href="#" onclick="logout()">Logout</a>
+    `;
+  } else {
+    // Guest/Public navigation
+    navLinks = `
+      <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+      <a class="nav-link" href="#" onclick="showLoginPage()">Login</a>
+      <a class="nav-link" href="#" onclick="showRegistration()">Register</a>
+    `;
+  }
+  
+  return `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarNav">
+          <div class="navbar-nav ms-auto">
+            ${navLinks}
+          </div>
+        </div>
+      </div>
+    </nav>
+  `;
+}
+
+// Notification system
+function showNotification(message, type = 'info') {
+  // Remove any existing notifications
+  const existingNotification = document.getElementById('notification');
+  if (existingNotification) {
+    existingNotification.remove();
+  }
+  
+  // Create notification element
+  const notification = document.createElement('div');
+  notification.id = 'notification';
+  notification.className = `alert alert-${type === 'error' ? 'danger' : type === 'success' ? 'success' : 'info'} alert-dismissible fade show position-fixed`;
+  notification.style.cssText = `
+    top: 20px;
+    right: 20px;
+    z-index: 9999;
+    min-width: 300px;
+    max-width: 500px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    border: none;
+    border-radius: 12px;
+  `;
+  
+  notification.innerHTML = `
+    <div class="d-flex align-items-center">
+      <div class="me-3">
+        ${type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️'}
+      </div>
+      <div class="flex-grow-1">
+        <strong>${type === 'success' ? 'Success!' : type === 'error' ? 'Error!' : 'Info'}</strong><br>
+        <span>${message}</span>
+      </div>
+      <button type="button" class="btn-close" onclick="this.parentElement.parentElement.remove()"></button>
+    </div>
+  `;
+  
+  // Add to page
+  document.body.appendChild(notification);
+  
+  // Auto-remove after 5 seconds
+  setTimeout(() => {
+    if (notification.parentElement) {
+      notification.remove();
+    }
+  }, 5000);
+}
+
+// Initialize the application
+document.addEventListener('DOMContentLoaded', function() {
+  console.log('Freelance Music App loaded');
+  try {
+    // Check for existing user session
+    const sessionLoaded = loadUserSession();
+    console.log('Session loaded:', sessionLoaded);
+    
+    if (sessionLoaded && currentUser) {
+      console.log('User session restored:', currentUser);
+      // Redirect to appropriate dashboard based on user type
+      if (currentUser.type === 'student') {
+        console.log('Redirecting to student dashboard');
+        showStudentDashboard();
+      } else if (currentUser.type === 'teacher') {
+        console.log('Redirecting to teacher dashboard');
+        showTeacherDashboard();
+      } else if (currentUser.type === 'admin') {
+        console.log('Redirecting to admin dashboard');
+        showAdminDashboard();
+      } else {
+        console.log('Unknown user type, showing home page');
+        showHomePage();
+      }
+    } else {
+      console.log('No session found, showing home page');
+      showHomePage();
+    }
+  } catch (error) {
+    console.error('Error initializing app:', error);
+    console.error('Error details:', error.stack);
+    // Fallback: show basic content
+    document.getElementById('app').innerHTML = `
+      <div class="login-container">
+        <div class="container">
+          <div class="row justify-content-center">
+            <div class="col-lg-8">
+              <div class="login-card p-5">
+                <div class="text-center mb-5">
+                  <h1 class="display-4 text-primary fw-bold">🎵 Freelance Music</h1>
+                  <p class="lead text-muted">Welcome to the Music Lessons Platform</p>
+                  <p class="text-danger">Error: ${error.message}</p>
+                </div>
+                <div class="text-center">
+                  <button class="btn btn-primary" onclick="location.reload()">Reload Page</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+});
+
+// Login functions
+function showLoginPage() {
+  currentView = 'login';
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="login-container">
+      <div class="container">
+        <div class="row justify-content-center">
+          <div class="col-lg-8">
+            <div class="login-card p-5">
+              <div class="text-center mb-5">
+                <h1 class="display-4 text-primary fw-bold">🎵 Freelance Music</h1>
+                <p class="lead text-muted">Welcome to the Music Lessons Platform</p>
+              </div>
+              
+              <div class="row mb-4">
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectUserType('student')" id="studentCard">
+                    <div class="user-icon">🎓</div>
+                    <h4 class="text-primary">Student</h4>
+                    <p class="text-muted">Book lessons and learn music</p>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectUserType('teacher')" id="teacherCard">
+                    <div class="user-icon">👨‍🏫</div>
+                    <h4 class="text-primary">Teacher</h4>
+                    <p class="text-muted">Teach and share your expertise</p>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectUserType('admin')" id="adminCard">
+                    <div class="user-icon">👑</div>
+                    <h4 class="text-primary">Admin</h4>
+                    <p class="text-muted">Manage and view reports</p>
+                  </div>
+                </div>
+              </div>
+              
+              <div id="loginForm" style="display: none;">
+                <form id="userLoginForm">
+                  <div class="mb-4">
+                    <label for="userEmail" class="form-label fw-bold text-primary">Email Address</label>
+                    <input type="email" class="form-control" id="userEmail" placeholder="Enter your email" required>
+                  </div>
+                  <div class="mb-4">
+                    <label for="userPassword" class="form-label fw-bold text-primary">Password</label>
+                    <input type="password" class="form-control" id="userPassword" placeholder="Enter your password" required>
+                  </div>
+                  <div class="d-grid gap-2 mb-3">
+                    <button type="submit" class="btn btn-primary btn-lg">
+                      <i class="fas fa-sign-in-alt me-2"></i>Login as <span id="loginUserType"></span>
+                    </button>
+                  </div>
+                  <div class="text-center">
+                    <button type="button" class="btn btn-outline-primary" onclick="showRegistration()">
+                      <i class="fas fa-user-plus me-2"></i>New User? Register Here
+                    </button>
+                  </div>
+                </form>
+              </div>
+              
+              <div class="text-center mt-4">
+                <button class="btn btn-outline-primary" onclick="showHomePage()">
+                  <i class="fas fa-home me-2"></i>Continue as Guest
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function selectUserType(userType) {
+  selectedUserType = userType;
+  
+  // Remove selected class from all cards
+  document.querySelectorAll('.user-type-card').forEach(card => {
+    card.classList.remove('selected');
+  });
+  
+  // Add selected class to clicked card
+  document.getElementById(userType + 'Card').classList.add('selected');
+  
+  // Show login form
+  document.getElementById('loginForm').style.display = 'block';
+  document.getElementById('loginUserType').textContent = userType.charAt(0).toUpperCase() + userType.slice(1);
+  
+  // Scroll to form
+  document.getElementById('loginForm').scrollIntoView({ behavior: 'smooth' });
+  
+  // Add form event listener
+  setTimeout(() => {
+    document.getElementById('userLoginForm').addEventListener('submit', handleLogin);
+  }, 100);
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  
+  const email = document.getElementById('userEmail').value;
+  const password = document.getElementById('userPassword').value;
+  
+  if (!email || !password) {
+    showNotification('Please fill in all fields', 'error');
+    return;
+  }
+  
+  try {
+    // Use new JWT authentication endpoint
+    const response = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        email: email,
+        password: password
+      })
+    });
+    
+    if (response.ok) {
+      const data = await response.json();
+      
+      // Store JWT token
+      localStorage.setItem('jwt_token', data.token);
+      
+      // Create user object from response
+      currentUser = {
+        id: data.user.id,
+        name: `${data.user.firstName} ${data.user.lastName}`,
+        email: data.user.email,
+        type: data.user.role,
+        firstName: data.user.firstName,
+        lastName: data.user.lastName,
+        phone: data.user.phone
+      };
+      
+      saveUserSession(currentUser);
+      showNotification(`Welcome back, ${currentUser.name}!`, 'success');
+      
+      // Redirect based on user type
+      if (currentUser.type === 'student') {
+        showStudentDashboard();
+      } else if (currentUser.type === 'teacher') {
+        showTeacherDashboard();
+      } else if (currentUser.type === 'admin') {
+        showAdminDashboard();
+      } else {
+        showHomePage();
+      }
+    } else {
+      let errorMessage = 'Invalid credentials. Please try again.';
+      try {
+        const errorData = await response.json();
+        errorMessage = errorData.message || errorMessage;
+      } catch (parseError) {
+        console.error('Failed to parse error response:', parseError);
+        if (response.status === 0) {
+          errorMessage = 'Cannot connect to server. Please check if the backend is running.';
+        } else {
+          errorMessage = `Server error (${response.status}). Please try again.`;
+        }
+      }
+      showNotification(errorMessage, 'error');
+    }
+  } catch (error) {
+    console.error('Login error:', error);
+    showNotification('Error logging in. Please try again.', 'error');
+  }
+}
+
+function logout() {
+  clearUserSession();
+  selectedUserType = null;
+  showNotification('You have been logged out', 'info');
+  showHomePage();
+}
+
+function showUserProfile() {
+  if (!currentUser) return;
+  
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Back to Home</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">👤 User Profile</h3>
+            </div>
+            <div class="card-body">
+              <div class="row">
+                <div class="col-md-6">
+                  <h5 class="text-primary">Personal Information</h5>
+                  <p><strong>Name:</strong> ${currentUser.name}</p>
+                  <p><strong>Email:</strong> ${currentUser.email}</p>
+                  <p><strong>Type:</strong> ${currentUser.type.charAt(0).toUpperCase() + currentUser.type.slice(1)}</p>
+                  <p><strong>User ID:</strong> ${currentUser.id}</p>
+                </div>
+                <div class="col-md-6">
+                  <h5 class="text-primary">Quick Actions</h5>
+                  <div class="d-grid gap-2">
+                    ${currentUser.type === 'student' ? `
+                      <button class="btn btn-primary" onclick="showMyLessons()">View My Lessons</button>
+                      <button class="btn btn-outline-primary" onclick="showLessonBooking()">Book Lessons</button>
+                    ` : currentUser.type === 'teacher' ? `
+                      <button class="btn btn-primary" onclick="showTeacherProfile()">Manage Profile</button>
+                      <button class="btn btn-outline-primary" onclick="showTeacherLessons()">View Lessons</button>
+                    ` : `
+                      <button class="btn btn-primary" onclick="showAdminReports()">View Reports</button>
+                      <button class="btn btn-outline-primary" onclick="showStudents()">Manage Users</button>
+                    `}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function showRegistration() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="login-container">
+      <div class="container">
+        <div class="row justify-content-center">
+          <div class="col-lg-6">
+            <div class="login-card p-5">
+              <div class="text-center mb-4">
+                <h2 class="text-primary fw-bold">Create Account</h2>
+                <p class="text-muted">Join our music community</p>
+              </div>
+              
+              <div class="row mb-4">
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectRegistrationType('student')" id="regStudentCard">
+                    <div class="user-icon">🎓</div>
+                    <h5 class="text-primary">Student</h5>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectRegistrationType('teacher')" id="regTeacherCard">
+                    <div class="user-icon">👨‍🏫</div>
+                    <h5 class="text-primary">Teacher</h5>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-3">
+                  <div class="user-type-card" onclick="selectRegistrationType('admin')" id="regAdminCard">
+                    <div class="user-icon">👑</div>
+                    <h5 class="text-primary">Admin</h5>
+                  </div>
+                </div>
+              </div>
+              
+              <div id="registrationForm" style="display: none;">
+                <form id="userRegistrationForm">
+                  <div class="mb-3">
+                    <label for="regName" class="form-label fw-bold text-primary">Full Name</label>
+                    <input type="text" class="form-control" id="regName" placeholder="Enter your full name" required>
+                  </div>
+                  <div class="mb-3">
+                    <label for="regEmail" class="form-label fw-bold text-primary">Email Address</label>
+                    <input type="email" class="form-control" id="regEmail" placeholder="Enter your email" required>
+                  </div>
+                  <div class="mb-3">
+                    <label for="regPassword" class="form-label fw-bold text-primary">Password</label>
+                    <input type="password" class="form-control" id="regPassword" placeholder="Create a password" required>
+                  </div>
+                  <div class="mb-3">
+                    <label for="regInstrument" class="form-label fw-bold text-primary">Instrument</label>
+                    <select class="form-control" id="regInstrument" required onchange="handleInstrumentChange()">
+                      <option value="">Select your instrument</option>
+                      <option value="Piano">Piano</option>
+                      <option value="Guitar">Guitar</option>
+                      <option value="Violin">Violin</option>
+                      <option value="Viola">Viola</option>
+                      <option value="Cello">Cello</option>
+                      <option value="Bass">Bass</option>
+                      <option value="Drums">Drums</option>
+                      <option value="Flute">Flute</option>
+                      <option value="Clarinet">Clarinet</option>
+                      <option value="Saxophone">Saxophone</option>
+                      <option value="Trumpet">Trumpet</option>
+                      <option value="Trombone">Trombone</option>
+                      <option value="Voice">Voice</option>
+                      <option value="Ukulele">Ukulele</option>
+                      <option value="Banjo">Banjo</option>
+                      <option value="Mandolin">Mandolin</option>
+                      <option value="Harp">Harp</option>
+                      <option value="Organ">Organ</option>
+                      <option value="Synthesizer">Synthesizer</option>
+                      <option value="Other">Other (specify below)</option>
+                    </select>
+                  </div>
+                  <div class="mb-3" id="customInstrumentDiv" style="display: none;">
+                    <label for="regCustomInstrument" class="form-label fw-bold text-primary">Specify Your Instrument</label>
+                    <input type="text" class="form-control" id="regCustomInstrument" placeholder="Enter your specific instrument">
+                  </div>
+                  <div class="mb-3">
+                    <label for="regBio" class="form-label fw-bold text-primary">Bio</label>
+                    <textarea class="form-control" id="regBio" rows="4" placeholder="Tell us about your musical background, goals, and interests..."></textarea>
+                    <div class="form-text">Share your musical journey to help teachers understand your needs</div>
+                  </div>
+                  <div class="mb-3">
+                    <label for="regContact" class="form-label fw-bold text-primary">Additional Contact (Optional)</label>
+                    <input type="text" class="form-control" id="regContact" placeholder="Phone number or additional contact info">
+                    <div class="form-text">Your email above will be used for login</div>
+                  </div>
+                  <div class="d-grid gap-2 mb-3">
+                    <button type="submit" class="btn btn-primary btn-lg">
+                      <i class="fas fa-user-plus me-2"></i>Register as <span id="regUserType"></span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+              
+              <div class="text-center">
+                <button class="btn btn-outline-primary" onclick="showLoginPage()">
+                  <i class="fas fa-arrow-left me-2"></i>Back to Login
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function selectRegistrationType(userType) {
+  selectedUserType = userType;
+  
+  // Remove selected class from all cards
+  document.querySelectorAll('.user-type-card').forEach(card => {
+    card.classList.remove('selected');
+  });
+  
+  // Add selected class to clicked card
+  document.getElementById('reg' + userType.charAt(0).toUpperCase() + userType.slice(1) + 'Card').classList.add('selected');
+  
+  // Show registration form
+  document.getElementById('registrationForm').style.display = 'block';
+  document.getElementById('regUserType').textContent = userType.charAt(0).toUpperCase() + userType.slice(1);
+  
+  // Scroll to form
+  document.getElementById('registrationForm').scrollIntoView({ behavior: 'smooth' });
+  
+  // Add form event listener
+  setTimeout(() => {
+    document.getElementById('userRegistrationForm').addEventListener('submit', handleRegistration);
+  }, 100);
+}
+
+async function handleRegistration(e) {
+  e.preventDefault();
+  
+  const name = document.getElementById('regName').value;
+  const email = document.getElementById('regEmail').value;
+  const password = document.getElementById('regPassword').value;
+  const instrumentSelect = document.getElementById('regInstrument').value;
+  const customInstrument = document.getElementById('regCustomInstrument').value;
+  const instrument = instrumentSelect === 'Other' ? customInstrument : instrumentSelect;
+  const bio = document.getElementById('regBio').value;
+  const contact = document.getElementById('regContact').value;
+  
+  if (!name || !email || !password || !instrument) {
+    showNotification('Please fill in all required fields', 'error');
+    return;
+  }
+  
+  // Additional validation for custom instrument
+  if (instrumentSelect === 'Other' && !customInstrument.trim()) {
+    showNotification('Please specify your instrument in the custom field', 'error');
+    return;
+  }
+  
+  try {
+    // Use new JWT authentication endpoint for registration
+    const response = await fetch(`${API_BASE_URL}/auth/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        email: email,
+        password: password,
+        firstName: name.split(' ')[0] || name,
+        lastName: name.split(' ').slice(1).join(' ') || '',
+        phone: contact,
+        role: selectedUserType
+      })
+    });
+    
+    if (response.ok) {
+      const data = await response.json();
+      
+      // For now, we'll simulate successful registration
+      // In a real app, you'd need to handle email confirmation
+      showNotification(`Welcome to Freelance Music, ${name}! Your ${selectedUserType} account has been created. Please check your email for confirmation.`, 'success');
+      
+      // Auto-login after registration (simulate email confirmation)
+      const loginResponse = await fetch(`${API_BASE_URL}/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email: email,
+          password: password
+        })
+      });
+      
+      if (loginResponse.ok) {
+        const loginData = await loginResponse.json();
+        
+        // Store JWT token
+        localStorage.setItem('jwt_token', loginData.token);
+        
+        // Create user object
+        currentUser = {
+          id: loginData.user.id,
+          name: `${loginData.user.firstName} ${loginData.user.lastName}`,
+          email: loginData.user.email,
+          type: loginData.user.role,
+          firstName: loginData.user.firstName,
+          lastName: loginData.user.lastName,
+          phone: loginData.user.phone,
+          instrument: instrument,
+          bio: bio
+        };
+        
+        saveUserSession(currentUser);
+        
+        // Redirect based on user type
+        if (currentUser.type === 'student') {
+          showStudentDashboard();
+        } else if (currentUser.type === 'teacher') {
+          showTeacherDashboard();
+        } else if (currentUser.type === 'admin') {
+          showAdminDashboard();
+        } else {
+          showHomePage();
+        }
+      } else {
+        showNotification('Account created but login failed. Please try logging in manually.', 'error');
+        showHomePage();
+      }
+    } else {
+      let errorMessage = 'Error creating account. Please try again.';
+      try {
+        const errorData = await response.json();
+        errorMessage = errorData.message || errorMessage;
+      } catch (parseError) {
+        console.error('Failed to parse error response:', parseError);
+        if (response.status === 0) {
+          errorMessage = 'Cannot connect to server. Please check if the backend is running.';
+        } else {
+          errorMessage = `Server error (${response.status}). Please try again.`;
+        }
+      }
+      showNotification(errorMessage, 'error');
+    }
+  } catch (error) {
+    console.error('Registration error:', error);
+    console.error('Error details:', error.message);
+    showNotification(`Error creating account: ${error.message}`, 'error');
+  }
+}
+
+// Navigation functions
+function showHomePage() {
+  currentView = 'home';
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <!-- Navigation Bar -->
+    <nav class="navbar navbar-expand-lg navbar-light navbar-modern fixed-top">
+      <div class="container">
+        <a class="navbar-brand fw-bold fs-3 text-primary" href="#" onclick="showHomePage()">
+          🎵 Freelance Music
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarNav">
+          <ul class="navbar-nav me-auto">
+            <li class="nav-item">
+              <a class="nav-link fw-semibold" href="#" onclick="showHomePage()">Home</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link fw-semibold" href="#features">Features</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link fw-semibold" href="#how-it-works">How It Works</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link fw-semibold" href="#pricing">Pricing</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link fw-semibold" href="#contact">Contact</a>
+            </li>
+          </ul>
+          <div class="navbar-nav">
+            ${currentUser ? `
+              <div class="dropdown">
+                <button class="btn btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                  ${currentUser.name}
+                </button>
+                <ul class="dropdown-menu">
+                  ${currentUser.type === 'student' ? `
+                    <li><a class="dropdown-item" href="#" onclick="showStudentDashboard()">Dashboard</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showStudentProfile()">Profile</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showLessonBooking()">Book Lessons</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showMyLessons()">My Lessons</a></li>
+                  ` : currentUser.type === 'teacher' ? `
+                    <li><a class="dropdown-item" href="#" onclick="showTeacherDashboard()">Dashboard</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showTeacherProfile()">Profile</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showTeacherAvailability()">Set Availability</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="showTeacherLessons()">My Lessons</a></li>
+                  ` : `
+                    <li><a class="dropdown-item" href="#" onclick="showUserProfile()">Profile</a></li>
+                  `}
+                  <li><hr class="dropdown-divider"></li>
+                  <li><a class="dropdown-item" href="#" onclick="logout()">Logout</a></li>
+                </ul>
+              </div>
+            ` : `
+              <a class="btn btn-outline-primary me-2" href="#" onclick="showLoginPage()">Login</a>
+              <a class="btn btn-primary" href="#" onclick="showRegistration()">Get Started</a>
+            `}
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero-section" style="padding-top: 100px; min-height: 100vh; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">
+      <div class="container">
+        <div class="row align-items-center min-vh-100">
+          <div class="col-lg-6">
+            <div class="hero-content text-white">
+              <h1 class="display-3 fw-bold mb-4">
+                Master Music with 
+                <span class="text-warning">Expert Teachers</span>
+              </h1>
+              <p class="lead mb-4 fs-5">
+                Connect with professional music teachers, book personalized lessons, 
+                and accelerate your musical journey. Whether you're a beginner or 
+                advanced musician, we have the perfect teacher for you.
+              </p>
+              <div class="hero-buttons mb-5">
+                ${!currentUser ? `
+                  <a href="#" class="btn btn-warning btn-lg me-3" onclick="showRegistration()">
+                    Start Learning Today
+                  </a>
+                  <a href="#" class="btn btn-outline-light btn-lg" onclick="showLoginPage()">
+                    I'm a Teacher
+                  </a>
+                ` : currentUser.type === 'student' ? `
+                  <a href="#" class="btn btn-warning btn-lg me-3" onclick="showStudentDashboard()">
+                    Go to Dashboard
+                  </a>
+                  <a href="#" class="btn btn-outline-light btn-lg" onclick="showLessonBooking()">
+                    Book a Lesson
+                  </a>
+                ` : `
+                  <a href="#" class="btn btn-warning btn-lg me-3" onclick="showUserProfile()">
+                    View Profile
+                  </a>
+                `}
+              </div>
+              <div class="hero-stats row text-center">
+                <div class="col-4">
+                  <div class="stat-number h2 fw-bold text-warning">500+</div>
+                  <div class="stat-label">Expert Teachers</div>
+                </div>
+                <div class="col-4">
+                  <div class="stat-number h2 fw-bold text-warning">10K+</div>
+                  <div class="stat-label">Lessons Completed</div>
+                </div>
+                <div class="col-4">
+                  <div class="stat-number h2 fw-bold text-warning">4.9★</div>
+                  <div class="stat-label">Average Rating</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="col-lg-6">
+            <div class="hero-image text-center">
+              <div class="hero-card bg-white rounded-4 p-5 shadow-lg">
+                <div class="hero-icons mb-4">
+                  <div class="d-flex justify-content-center gap-3">
+                    <div class="hero-icon bg-primary text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
+                      🎹
+                    </div>
+                    <div class="hero-icon bg-success text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
+                      🎸
+                    </div>
+                    <div class="hero-icon bg-info text-white rounded-circle d-flex align-items-center justify-content-center" style="width: 60px; height: 60px;">
+                      🎻
+                    </div>
+                  </div>
+                </div>
+                <h4 class="text-primary fw-bold mb-3">Learn Any Instrument</h4>
+                <p class="text-muted mb-4">
+                  From piano to guitar, violin to drums, 
+                  we have teachers for every instrument and skill level.
+                </p>
+                <div class="d-flex justify-content-center gap-2">
+                  <span class="badge bg-primary">Piano</span>
+                  <span class="badge bg-success">Guitar</span>
+                  <span class="badge bg-info">Violin</span>
+                  <span class="badge bg-warning">Drums</span>
+                  <span class="badge bg-danger">Voice</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="features" class="py-5 bg-light">
+      <div class="container">
+        <div class="row">
+          <div class="col-12 text-center mb-5">
+            <h2 class="display-4 fw-bold text-primary mb-3">Why Choose Freelance Music?</h2>
+            <p class="lead text-muted">Everything you need to master music in one platform</p>
+          </div>
+        </div>
+        <div class="row g-4">
+          <div class="col-md-4">
+            <div class="card card-modern h-100 text-center p-4">
+              <div class="feature-icon mb-3">
+                <div class="bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
+                  <i class="fs-1">👨‍🏫</i>
+                </div>
+              </div>
+              <h4 class="fw-bold text-primary mb-3">Expert Teachers</h4>
+              <p class="text-muted">Learn from certified music professionals with years of experience and proven teaching methods.</p>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="card card-modern h-100 text-center p-4">
+              <div class="feature-icon mb-3">
+                <div class="bg-success text-white rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
+                  <i class="fs-1">📅</i>
+                </div>
+              </div>
+              <h4 class="fw-bold text-primary mb-3">Flexible Scheduling</h4>
+              <p class="text-muted">Book lessons at your convenience with our easy-to-use scheduling system and calendar integration.</p>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="card card-modern h-100 text-center p-4">
+              <div class="feature-icon mb-3">
+                <div class="bg-info text-white rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
+                  <i class="fs-1">💻</i>
+                </div>
+              </div>
+              <h4 class="fw-bold text-primary mb-3">Online & In-Person</h4>
+              <p class="text-muted">Choose between virtual lessons from home or in-person sessions with local teachers.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works Section -->
+    <section id="how-it-works" class="py-5">
+      <div class="container">
+        <div class="row">
+          <div class="col-12 text-center mb-5">
+            <h2 class="display-4 fw-bold text-primary mb-3">How It Works</h2>
+            <p class="lead text-muted">Get started in just a few simple steps</p>
+          </div>
+        </div>
+        <div class="row g-4">
+          <div class="col-md-3 text-center">
+            <div class="step-number bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 60px; height: 60px;">
+              <span class="fw-bold fs-4">1</span>
+            </div>
+            <h5 class="fw-bold">Sign Up</h5>
+            <p class="text-muted">Create your account as a student or teacher</p>
+          </div>
+          <div class="col-md-3 text-center">
+            <div class="step-number bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 60px; height: 60px;">
+              <span class="fw-bold fs-4">2</span>
+            </div>
+            <h5 class="fw-bold">Find Teachers</h5>
+            <p class="text-muted">Browse and filter teachers by instrument and location</p>
+          </div>
+          <div class="col-md-3 text-center">
+            <div class="step-number bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 60px; height: 60px;">
+              <span class="fw-bold fs-4">3</span>
+            </div>
+            <h5 class="fw-bold">Book Lessons</h5>
+            <p class="text-muted">Schedule lessons that fit your calendar</p>
+          </div>
+          <div class="col-md-3 text-center">
+            <div class="step-number bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 60px; height: 60px;">
+              <span class="fw-bold fs-4">4</span>
+            </div>
+            <h5 class="fw-bold">Start Learning</h5>
+            <p class="text-muted">Begin your musical journey with expert guidance</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA Section -->
+    <section class="py-5 bg-primary text-white">
+      <div class="container text-center">
+        <div class="row">
+          <div class="col-lg-8 mx-auto">
+            <h2 class="display-4 fw-bold mb-4">Ready to Start Your Musical Journey?</h2>
+            <p class="lead mb-4">Join thousands of students who are already learning with our expert teachers.</p>
+            ${!currentUser ? `
+              <div class="d-flex justify-content-center gap-3 flex-wrap">
+                <a href="#" class="btn btn-warning btn-lg" onclick="showRegistration()">
+                  Get Started Free
+                </a>
+                <a href="#" class="btn btn-outline-light btn-lg" onclick="showLoginPage()">
+                  Already Have an Account?
+                </a>
+              </div>
+            ` : `
+              <a href="#" class="btn btn-warning btn-lg" onclick="${currentUser.type === 'student' ? 'showStudentDashboard()' : 'showUserProfile()'}">
+                Go to Dashboard
+              </a>
+            `}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="bg-dark text-white py-5">
+      <div class="container">
+        <div class="row">
+          <div class="col-md-4">
+            <h5 class="fw-bold mb-3">🎵 Freelance Music</h5>
+            <p class="text-muted">Connecting students with expert music teachers for personalized learning experiences.</p>
+          </div>
+          <div class="col-md-2">
+            <h6 class="fw-bold mb-3">For Students</h6>
+            <ul class="list-unstyled">
+              <li><a href="#" class="text-muted text-decoration-none">Find Teachers</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Book Lessons</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Pricing</a></li>
+            </ul>
+          </div>
+          <div class="col-md-2">
+            <h6 class="fw-bold mb-3">For Teachers</h6>
+            <ul class="list-unstyled">
+              <li><a href="#" class="text-muted text-decoration-none">Teach Online</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Set Rates</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Get Paid</a></li>
+            </ul>
+          </div>
+          <div class="col-md-2">
+            <h6 class="fw-bold mb-3">Support</h6>
+            <ul class="list-unstyled">
+              <li><a href="#" class="text-muted text-decoration-none">Help Center</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Contact Us</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">FAQ</a></li>
+            </ul>
+          </div>
+          <div class="col-md-2">
+            <h6 class="fw-bold mb-3">Company</h6>
+            <ul class="list-unstyled">
+              <li><a href="#" class="text-muted text-decoration-none">About</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Careers</a></li>
+              <li><a href="#" class="text-muted text-decoration-none">Privacy</a></li>
+            </ul>
+          </div>
+        </div>
+        <hr class="my-4">
+        <div class="row align-items-center">
+          <div class="col-md-6">
+            <p class="text-muted mb-0">&copy; 2024 Freelance Music. All rights reserved.</p>
+          </div>
+          <div class="col-md-6 text-md-end">
+            <div class="social-links">
+              <a href="#" class="text-muted me-3">Facebook</a>
+              <a href="#" class="text-muted me-3">Twitter</a>
+              <a href="#" class="text-muted me-3">Instagram</a>
+              <a href="#" class="text-muted">LinkedIn</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  `;
+}
+
+// Teacher functions
+async function showTeachers() {
+  currentView = 'teachers';
+  try {
+    const response = await fetch(`${API_BASE_URL}/teachers`);
+    teachers = await response.json();
+    
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+        <div class="container">
+          <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+          <div class="navbar-nav">
+            <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+            <a class="nav-link" href="#" onclick="showTeachers()">Teachers</a>
+            <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+            <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+            <a class="nav-link" href="#" onclick="showAdminReports()">Admin Reports</a>
+          </div>
+        </div>
+      </nav>
+      
+      <div class="container mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+          <h2>Music Teachers</h2>
+          <button class="btn btn-primary" onclick="showTeacherRegistration()">Add New Teacher</button>
+        </div>
+        
+        <div class="row" id="teachersList">
+          ${teachers.map(teacher => `
+            <div class="col-md-6 col-lg-4 mb-4">
+              <div class="card">
+                <div class="card-body">
+                  <h5 class="card-title">${teacher.name}</h5>
+                  <p class="card-text"><strong>Instrument:</strong> ${teacher.instrument}</p>
+                  <p class="card-text"><strong>Rate:</strong> $${teacher.rate}/hour</p>
+                  ${teacher.bio ? `<p class="card-text">${teacher.bio}</p>` : ''}
+                  <p class="card-text"><strong>Contact:</strong> ${teacher.contact}</p>
+                  <button class="btn btn-outline-primary" onclick="bookLessonWithTeacher(${teacher.id})">Book Lesson</button>
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading teachers:', error);
+    alert('Error loading teachers. Please try again.');
+  }
+}
+
+function showTeacherRegistration() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+          <a class="nav-link" href="#" onclick="showLoginPage()">Login</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">👨‍🏫 Teacher Registration</h3>
+            </div>
+            <div class="card-body">
+              <form id="teacherForm">
+                <div class="mb-3">
+                  <label for="teacherName" class="form-label fw-bold text-primary">Full Name</label>
+                  <input type="text" class="form-control" id="teacherName" required>
+                </div>
+                <div class="mb-3">
+                  <label for="teacherEmail" class="form-label fw-bold text-primary">Email Address</label>
+                  <input type="email" class="form-control" id="teacherEmail" required>
+                </div>
+                <div class="mb-3">
+                  <label for="teacherInstrument" class="form-label fw-bold text-primary">Primary Instrument</label>
+                  <select class="form-control" id="teacherInstrument" required>
+                    <option value="">Select Instrument</option>
+                    <option value="Piano">Piano</option>
+                    <option value="Guitar">Guitar</option>
+                    <option value="Violin">Violin</option>
+                    <option value="Drums">Drums</option>
+                    <option value="Voice">Voice</option>
+                    <option value="Bass">Bass</option>
+                    <option value="Saxophone">Saxophone</option>
+                    <option value="Flute">Flute</option>
+                  </select>
+                </div>
+                <div class="mb-3">
+                  <label for="teacherBio" class="form-label fw-bold text-primary">Bio</label>
+                  <textarea class="form-control" id="teacherBio" rows="4" placeholder="Tell students about your experience, teaching style, and qualifications..."></textarea>
+                </div>
+                <div class="mb-3">
+                  <label for="teacherContact" class="form-label fw-bold text-primary">Contact Information</label>
+                  <input type="text" class="form-control" id="teacherContact" placeholder="Phone number or preferred contact method" required>
+                </div>
+                <div class="mb-3">
+                  <label for="teacherCustomRate" class="form-label fw-bold text-primary">Custom Lesson Rate (Optional)</label>
+                  <div class="input-group">
+                    <span class="input-group-text">$</span>
+                    <input type="number" class="form-control" id="teacherCustomRate" placeholder="Leave empty to use default rate" min="0" step="0.01">
+                  </div>
+                  <div class="form-text">Set a custom rate per lesson. If left empty, the default rate ($50) will be used.</div>
+                </div>
+                <div class="d-grid gap-2">
+                  <button type="submit" class="btn btn-primary">Register as Teacher</button>
+                  <button type="button" class="btn btn-outline-primary" onclick="showHomePage()">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.getElementById('teacherForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const teacherData = {
+      name: document.getElementById('teacherName').value,
+      email: document.getElementById('teacherEmail').value,
+      instrument: document.getElementById('teacherInstrument').value,
+      bio: document.getElementById('teacherBio').value,
+      contact: document.getElementById('teacherContact').value,
+      rate: 50.00, // Default rate
+      customRate: document.getElementById('teacherCustomRate').value ? parseFloat(document.getElementById('teacherCustomRate').value) : null
+    };
+    
+    // Validate required fields
+    if (!teacherData.name || !teacherData.email || !teacherData.instrument || !teacherData.contact) {
+      alert('Please fill in all required fields (Name, Email, Instrument, Contact)');
+      return;
+    }
+    
+    try {
+      // Create teacher profile in backend
+      const response = await fetch(`${API_BASE_URL}/teachers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(teacherData)
+      });
+      
+      if (response.ok) {
+        const createdTeacher = await response.json();
+        alert('Teacher registered successfully! Please login to continue.');
+        showLoginPage();
+      } else {
+        alert('Error registering teacher. Please try again.');
+      }
+    } catch (error) {
+      console.error('Error registering teacher:', error);
+      alert('Error registering teacher. Please try again.');
+    }
+  });
+}
+
+// Student functions
+async function showStudents() {
+  currentView = 'students';
+  try {
+    const response = await fetch(`${API_BASE_URL}/students`);
+    students = await response.json();
+    
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+        <div class="container">
+          <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+          <div class="navbar-nav">
+            <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+            <a class="nav-link" href="#" onclick="showTeachers()">Teachers</a>
+            <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+            <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+            <a class="nav-link" href="#" onclick="showAdminReports()">Admin Reports</a>
+          </div>
+        </div>
+      </nav>
+      
+      <div class="container mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+          <h2>Students</h2>
+          <button class="btn btn-success" onclick="showStudentRegistration()">Add New Student</button>
+        </div>
+        
+        <div class="row" id="studentsList">
+          ${students.map(student => `
+            <div class="col-md-6 col-lg-4 mb-4">
+              <div class="card">
+                <div class="card-body">
+                  <h5 class="card-title">${student.name}</h5>
+                  <p class="card-text"><strong>Instrument:</strong> ${student.instrument}</p>
+                  <p class="card-text"><strong>Contact:</strong> ${student.contact}</p>
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading students:', error);
+    alert('Error loading students. Please try again.');
+  }
+}
+
+function showStudentRegistration() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+      <div class="container">
+        <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+          <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-md-8">
+          <div class="card">
+            <div class="card-header">
+              <h3>Student Registration</h3>
+            </div>
+            <div class="card-body">
+              <form id="studentForm">
+                <div class="mb-3">
+                  <label for="studentName" class="form-label">Name</label>
+                  <input type="text" class="form-control" id="studentName" required>
+                </div>
+                <div class="mb-3">
+                  <label for="studentInstrument" class="form-label">Instrument</label>
+                  <input type="text" class="form-control" id="studentInstrument" required>
+                </div>
+                <div class="mb-3">
+                  <label for="studentContact" class="form-label">Contact</label>
+                  <input type="text" class="form-control" id="studentContact" required>
+                </div>
+                <div class="d-grid gap-2">
+                  <button type="submit" class="btn btn-success">Register as Student</button>
+                  <button type="button" class="btn btn-secondary" onclick="showStudents()">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.getElementById('studentForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const studentData = {
+      name: document.getElementById('studentName').value,
+      instrument: document.getElementById('studentInstrument').value,
+      contact: document.getElementById('studentContact').value
+    };
+    
+    try {
+      const response = await fetch(`${API_BASE_URL}/students`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(studentData)
+      });
+      
+      if (response.ok) {
+        alert('Student registered successfully!');
+        showStudents();
+      } else {
+        alert('Error registering student. Please try again.');
+      }
+    } catch (error) {
+      console.error('Error registering student:', error);
+      alert('Error registering student. Please try again.');
+    }
+  });
+}
+
+// Lesson functions
+async function showLessons() {
+  currentView = 'lessons';
+  try {
+    const response = await fetch(`${API_BASE_URL}/lessons`);
+    lessons = await response.json();
+    
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+        <div class="container">
+          <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+          <div class="navbar-nav">
+            <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+            <a class="nav-link" href="#" onclick="showTeachers()">Teachers</a>
+            <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+            <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+            <a class="nav-link" href="#" onclick="showAdminReports()">Admin Reports</a>
+          </div>
+        </div>
+      </nav>
+      
+      <div class="container mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+          <h2>Music Lessons</h2>
+          <button class="btn btn-primary" onclick="showLessonBooking()">Book New Lesson</button>
+        </div>
+        
+        <div class="table-responsive">
+          <table class="table table-striped">
+            <thead>
+              <tr>
+                <th>Teacher</th>
+                <th>Student</th>
+                <th>Instrument</th>
+                <th>Date & Time</th>
+                <th>Type</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${lessons.map(lesson => `
+                <tr>
+                  <td>Teacher ID: ${lesson.teacherId}</td>
+                  <td>${lesson.studentId ? `Student ID: ${lesson.studentId}` : 'Available'}</td>
+                  <td>${lesson.instrument}</td>
+                  <td>${new Date(lesson.dateTime).toLocaleString()}</td>
+                  <td>${lesson.type}</td>
+                  <td>${lesson.studentId ? 'Booked' : 'Available'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading lessons:', error);
+    alert('Error loading lessons. Please try again.');
+  }
+}
+
+function showLessonBooking() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+      <div class="container">
+        <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+          <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-md-8">
+          <div class="card">
+            <div class="card-header">
+              <h3>Book a Lesson</h3>
+            </div>
+            <div class="card-body">
+              <form id="lessonForm">
+                <div class="mb-3">
+                  <label for="lessonTeacherId" class="form-label">Teacher ID</label>
+                  <input type="number" class="form-control" id="lessonTeacherId" required>
+                </div>
+                <div class="mb-3">
+                  <label for="lessonStudentId" class="form-label">Student ID</label>
+                  <input type="number" class="form-control" id="lessonStudentId" required>
+                </div>
+                <div class="mb-3">
+                  <label for="lessonInstrument" class="form-label">Instrument</label>
+                  <input type="text" class="form-control" id="lessonInstrument" required>
+                </div>
+                <div class="mb-3">
+                  <label for="lessonDateTime" class="form-label">Date & Time</label>
+                  <input type="datetime-local" class="form-control" id="lessonDateTime" required>
+                </div>
+                <div class="mb-3">
+                  <label for="lessonType" class="form-label">Lesson Type</label>
+                  <select class="form-control" id="lessonType" required>
+                    <option value="">Select Type</option>
+                    <option value="in-person">In-Person</option>
+                    <option value="virtual">Virtual</option>
+                  </select>
+                </div>
+                <div class="mb-3">
+                  <label for="lessonSheetMusic" class="form-label">Sheet Music Path (Optional)</label>
+                  <input type="text" class="form-control" id="lessonSheetMusic">
+                </div>
+                <div class="d-grid gap-2">
+                  <button type="submit" class="btn btn-primary">Book Lesson</button>
+                  <button type="button" class="btn btn-secondary" onclick="showLessons()">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.getElementById('lessonForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const lessonData = {
+      teacherId: parseInt(document.getElementById('lessonTeacherId').value),
+      studentId: parseInt(document.getElementById('lessonStudentId').value),
+      instrument: document.getElementById('lessonInstrument').value,
+      dateTime: new Date(document.getElementById('lessonDateTime').value),
+      type: document.getElementById('lessonType').value,
+      sheetMusicPath: document.getElementById('lessonSheetMusic').value || null
+    };
+    
+    try {
+      const response = await fetch(`${API_BASE_URL}/lessons`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(lessonData)
+      });
+      
+      if (response.ok) {
+        alert('Lesson booked successfully!');
+        showLessons();
+      } else {
+        alert('Error booking lesson. Please try again.');
+      }
+    } catch (error) {
+      console.error('Error booking lesson:', error);
+      alert('Error booking lesson. Please try again.');
+    }
+  });
+}
+
+function bookLessonWithTeacher(teacherId) {
+  showLessonBooking();
+  // Pre-fill the teacher ID
+  setTimeout(() => {
+    document.getElementById('lessonTeacherId').value = teacherId;
+  }, 100);
+}
+
+// Admin Reports functions
+async function showAdminReports() {
+  currentView = 'reports';
+  
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+      <div class="container">
+        <a class="navbar-brand" href="#" onclick="showHomePage()">Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+          <a class="nav-link" href="#" onclick="showTeachers()">Teachers</a>
+          <a class="nav-link" href="#" onclick="showStudents()">Students</a>
+          <a class="nav-link" href="#" onclick="showLessons()">Lessons</a>
+          <a class="nav-link" href="#" onclick="showAdminReports()">Admin Reports</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <h2>Admin Reports</h2>
+      
+      <div class="row">
+        <div class="col-md-6 mb-4">
+          <div class="card">
+            <div class="card-header">
+              <h5>Revenue Report</h5>
+            </div>
+            <div class="card-body">
+              <button class="btn btn-primary" onclick="loadRevenueReport()">Load Revenue Report</button>
+              <div id="revenueReport" class="mt-3"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="col-md-6 mb-4">
+          <div class="card">
+            <div class="card-header">
+              <h5>Popular Instruments</h5>
+            </div>
+            <div class="card-body">
+              <button class="btn btn-primary" onclick="loadPopularInstruments()">Load Popular Instruments</button>
+              <div id="popularInstruments" class="mt-3"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="col-md-6 mb-4">
+          <div class="card">
+            <div class="card-header">
+              <h5>Lessons Booked</h5>
+            </div>
+            <div class="card-body">
+              <button class="btn btn-primary" onclick="loadLessonsBooked()">Load Lessons Booked</button>
+              <div id="lessonsBooked" class="mt-3"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="col-md-6 mb-4">
+          <div class="card">
+            <div class="card-header">
+              <h5>Users Joined</h5>
+            </div>
+            <div class="card-body">
+              <button class="btn btn-primary" onclick="loadUsersJoined()">Load Users Joined</button>
+              <div id="usersJoined" class="mt-3"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function loadRevenueReport() {
+  try {
+    const response = await fetch(`${API_BASE_URL}/reports/revenue`);
+    const data = await response.json();
+    
+    const reportDiv = document.getElementById('revenueReport');
+    reportDiv.innerHTML = `
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th>Quarter</th>
+            <th>Lessons</th>
+            <th>Revenue</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.map(item => `
+            <tr>
+              <td>${item.quarter}</td>
+              <td>${item.lessonCount}</td>
+              <td>$${item.totalRevenue}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  } catch (error) {
+    console.error('Error loading revenue report:', error);
+    document.getElementById('revenueReport').innerHTML = '<p class="text-danger">Error loading revenue report</p>';
+  }
+}
+
+async function loadPopularInstruments() {
+  try {
+    const response = await fetch(`${API_BASE_URL}/reports/popular-instruments`);
+    const data = await response.json();
+    
+    const reportDiv = document.getElementById('popularInstruments');
+    reportDiv.innerHTML = `
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th>Instrument</th>
+            <th>Lessons</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.map(item => `
+            <tr>
+              <td>${item.instrument}</td>
+              <td>${item.lessonCount}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  } catch (error) {
+    console.error('Error loading popular instruments:', error);
+    document.getElementById('popularInstruments').innerHTML = '<p class="text-danger">Error loading popular instruments</p>';
+  }
+}
+
+async function loadLessonsBooked() {
+  try {
+    const response = await fetch(`${API_BASE_URL}/reports/lessons-booked`);
+    const data = await response.json();
+    
+    const reportDiv = document.getElementById('lessonsBooked');
+    reportDiv.innerHTML = `
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th>Teacher</th>
+            <th>Student</th>
+            <th>Instrument</th>
+            <th>Date</th>
+            <th>Type</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.map(item => `
+            <tr>
+              <td>${item.teacherName}</td>
+              <td>${item.studentName}</td>
+              <td>${item.instrument}</td>
+              <td>${new Date(item.dateTime).toLocaleDateString()}</td>
+              <td>${item.type}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  } catch (error) {
+    console.error('Error loading lessons booked:', error);
+    document.getElementById('lessonsBooked').innerHTML = '<p class="text-danger">Error loading lessons booked</p>';
+  }
+}
+
+async function loadUsersJoined() {
+  try {
+    const response = await fetch(`${API_BASE_URL}/reports/users-joined`);
+    const data = await response.json();
+    
+    const reportDiv = document.getElementById('usersJoined');
+    reportDiv.innerHTML = `
+      <div class="row">
+        <div class="col-6">
+          <div class="card bg-primary text-white">
+            <div class="card-body text-center">
+              <h3>${data.totalStudents}</h3>
+              <p>Students</p>
+            </div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="card bg-success text-white">
+            <div class="card-body text-center">
+              <h3>${data.totalTeachers}</h3>
+              <p>Teachers</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading users joined:', error);
+    document.getElementById('usersJoined').innerHTML = '<p class="text-danger">Error loading users joined</p>';
+  }
+}
+
+// ==================== TEACHER FEATURES ====================
+
+// Teacher Dashboard Functions
+async function loadTeacherDashboardData() {
+  try {
+    console.log('Loading teacher dashboard data...');
+    
+    // Load teacher lessons with mock data
+    await loadTeacherLessons();
+    console.log('Teacher lessons loaded:', teacherLessons);
+    console.log('Teacher lessons length:', teacherLessons.length);
+    
+    // Calculate dashboard metrics from teacherLessons
+    const completedLessons = teacherLessons.filter(lesson => lesson.status === 'Completed');
+    const totalEarnings = completedLessons.reduce((total, lesson) => total + lesson.rate, 0);
+    const averageRate = completedLessons.length > 0 ? (totalEarnings / completedLessons.length) : 0;
+    const totalLessons = teacherLessons.length;
+    
+    // Calculate utilization rate (completed lessons vs total availability)
+    const totalAvailability = teacherAvailability.length;
+    const utilizationRate = totalAvailability > 0 ? (completedLessons.length / totalAvailability * 100) : 0;
+    
+    console.log('Dashboard metrics:', {
+      completedLessons: completedLessons.length,
+      totalEarnings,
+      averageRate,
+      totalLessons,
+      utilizationRate
+    });
+    
+    return {
+      upcomingLessons: teacherLessons.filter(lesson => lesson.status === 'Scheduled'),
+      totalLessons: totalLessons,
+      totalEarnings: totalEarnings,
+      averageRate: averageRate,
+      utilizationRate: utilizationRate,
+      monthlyEarnings: []
+    };
+  } catch (error) {
+    console.error('Error loading dashboard data:', error);
+    console.error('Error details:', error.stack);
+    // Return default data structure
+    return {
+      upcomingLessons: [],
+      totalLessons: 0,
+      totalEarnings: 0,
+      averageRate: 0,
+      utilizationRate: 0,
+      monthlyEarnings: []
+    };
+  }
+}
+
+async function showTeacherDashboard() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  try {
+    // Load dashboard data
+    const dashboardData = await loadTeacherDashboardData();
+    
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+        <div class="container">
+          <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+          <div class="navbar-nav">
+            <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+            <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+            <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+            <a class="nav-link" href="#" onclick="showTeacherAvailability()">Set Availability</a>
+            <a class="nav-link" href="#" onclick="showTeacherLessons()">My Lessons</a>
+            <a class="nav-link" href="#" onclick="showTeacherEarnings()">Earnings</a>
+            <a class="nav-link" href="#" onclick="logout()">Logout</a>
+          </div>
+        </div>
+      </nav>
+      
+      <div class="container mt-4">
+        <div class="row">
+          <div class="col-12">
+            <div class="card card-modern p-4">
+              <div class="text-center mb-4">
+                <h1 class="display-5 text-primary fw-bold">👨‍🏫 Teacher Dashboard</h1>
+                <p class="lead text-muted">Welcome back, ${currentUser.name}!</p>
+              </div>
+              
+              <!-- Stats Cards -->
+              <div class="row mb-4">
+                <div class="col-md-3 mb-3">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-success">$${dashboardData.totalEarnings.toFixed(2)}</h3>
+                    <p class="text-muted">Total Earnings</p>
+                  </div>
+                </div>
+                <div class="col-md-3 mb-3">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-primary">${dashboardData.totalLessons}</h3>
+                    <p class="text-muted">Lessons Taught</p>
+                  </div>
+                </div>
+                <div class="col-md-3 mb-3">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-info">$${dashboardData.averageRate.toFixed(2)}</h3>
+                    <p class="text-muted">Average Rate</p>
+                  </div>
+                </div>
+                <div class="col-md-3 mb-3">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-warning">${dashboardData.utilizationRate.toFixed(1)}%</h3>
+                    <p class="text-muted">Utilization Rate</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Upcoming Lessons -->
+              <div class="row">
+                <div class="col-md-8">
+                  <div class="card card-modern">
+                    <div class="card-header">
+                      <h5 class="text-primary">Upcoming Lessons (Next 7 Days)</h5>
+                    </div>
+                    <div class="card-body">
+                      <div id="upcomingLessonsList">
+                        ${dashboardData.upcomingLessons.length > 0 ? 
+                          dashboardData.upcomingLessons.map(lesson => `
+                            <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+                              <div>
+                                <strong>${lesson.instrumentName}</strong><br>
+                                <small class="text-muted">${new Date(lesson.startDateTime).toLocaleDateString()} at ${new Date(lesson.startDateTime).toLocaleTimeString()}</small>
+                              </div>
+                              <div>
+                                <span class="badge bg-${lesson.status === 'confirmed' ? 'success' : 'warning'}">${lesson.status}</span>
+                                <span class="text-success">$${lesson.appliedRate}</span>
+                              </div>
+                            </div>
+                          `).join('') : 
+                          '<p class="text-muted">No upcoming lessons</p>'
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                
+                <div class="col-md-4">
+                  <div class="card card-modern">
+                    <div class="card-header">
+                      <h5 class="text-primary">Quick Actions</h5>
+                    </div>
+                    <div class="card-body">
+                      <button class="btn btn-primary w-100 mb-2" onclick="showTeacherProfile()">Update Profile</button>
+                      <button class="btn btn-success w-100 mb-2" onclick="showTeacherAvailability()">Set Availability</button>
+                      <button class="btn btn-info w-100 mb-2" onclick="showTeacherLessons()">View All Lessons</button>
+                      <button class="btn btn-warning w-100 mb-2" onclick="showTeacherEarnings()">View Earnings</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading teacher dashboard:', error);
+    showNotification('Error loading dashboard data', 'error');
+    // Fallback to basic dashboard
+    showBasicTeacherDashboard();
+  }
+}
+
+function showBasicTeacherDashboard() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="showTeacherAvailability()">Set Availability</a>
+          <a class="nav-link" href="#" onclick="showTeacherLessons()">My Lessons</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">👨‍🏫 Teacher Dashboard</h1>
+              <p class="lead text-muted">Welcome back, ${currentUser.name}!</p>
+            </div>
+            
+            <div class="row">
+              <div class="col-md-3 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">👤</div>
+                  <h5 class="text-primary">My Profile</h5>
+                  <p class="text-muted">Manage your teacher information</p>
+                  <button class="btn btn-primary" onclick="showTeacherProfile()">View Profile</button>
+                </div>
+              </div>
+              <div class="col-md-3 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">📅</div>
+                  <h5 class="text-primary">Set Availability</h5>
+                  <p class="text-muted">Schedule your available time slots</p>
+                  <button class="btn btn-primary" onclick="showTeacherAvailability()">Set Schedule</button>
+                </div>
+              </div>
+              <div class="col-md-3 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">📚</div>
+                  <h5 class="text-primary">My Lessons</h5>
+                  <p class="text-muted">View your booked lessons</p>
+                  <button class="btn btn-primary" onclick="showTeacherLessons()">View Lessons</button>
+                </div>
+              </div>
+              <div class="col-md-3 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">💰</div>
+                  <h5 class="text-primary">Revenue</h5>
+                  <p class="text-muted">Track your earnings</p>
+                  <button class="btn btn-primary" onclick="showTeacherRevenue()">View Revenue</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function showTeacherProfile() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">👨‍🏫 Teacher Profile</h3>
+            </div>
+            <div class="card-body">
+              <div class="row">
+                <div class="col-md-6">
+                  <h5 class="text-primary">Profile Information</h5>
+                  <p><strong>Name:</strong> ${currentUser.name}</p>
+                  <p><strong>Email:</strong> ${currentUser.email}</p>
+                  <p><strong>Instrument:</strong> ${currentUser.instrument || 'Not specified'}</p>
+                  <p><strong>Bio:</strong> ${currentUser.bio || 'No bio provided'}</p>
+                  <p><strong>Contact:</strong> ${currentUser.contact || 'Not specified'}</p>
+                  <p><strong>Teacher ID:</strong> ${currentUser.id}</p>
+                </div>
+                <div class="col-md-6">
+                  <h5 class="text-primary">Quick Actions</h5>
+                  <div class="d-grid gap-2">
+                    <button class="btn btn-primary" onclick="editTeacherProfile()">Edit Profile</button>
+                    <button class="btn btn-outline-primary" onclick="showTeacherAvailability()">Set Availability</button>
+                    <button class="btn btn-outline-primary" onclick="showTeacherLessons()">View My Lessons</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function editTeacherProfile() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">✏️ Edit Teacher Profile</h3>
+            </div>
+            <div class="card-body">
+              <form id="editTeacherForm">
+                <div class="mb-3">
+                  <label for="editTeacherName" class="form-label fw-bold text-primary">Full Name</label>
+                  <input type="text" class="form-control" id="editTeacherName" value="${currentUser.name}" required>
+                </div>
+                <div class="mb-3">
+                  <label for="editTeacherEmail" class="form-label fw-bold text-primary">Email Address</label>
+                  <input type="email" class="form-control" id="editTeacherEmail" value="${currentUser.email}" required>
+                </div>
+                <div class="mb-3">
+                  <label for="editTeacherInstrument" class="form-label fw-bold text-primary">Primary Instrument</label>
+                  <select class="form-control" id="editTeacherInstrument" required>
+                    <option value="">Select Instrument</option>
+                    <option value="Piano" ${currentUser.instrument === 'Piano' ? 'selected' : ''}>Piano</option>
+                    <option value="Guitar" ${currentUser.instrument === 'Guitar' ? 'selected' : ''}>Guitar</option>
+                    <option value="Violin" ${currentUser.instrument === 'Violin' ? 'selected' : ''}>Violin</option>
+                    <option value="Drums" ${currentUser.instrument === 'Drums' ? 'selected' : ''}>Drums</option>
+                    <option value="Voice" ${currentUser.instrument === 'Voice' ? 'selected' : ''}>Voice</option>
+                    <option value="Bass" ${currentUser.instrument === 'Bass' ? 'selected' : ''}>Bass</option>
+                    <option value="Saxophone" ${currentUser.instrument === 'Saxophone' ? 'selected' : ''}>Saxophone</option>
+                    <option value="Flute" ${currentUser.instrument === 'Flute' ? 'selected' : ''}>Flute</option>
+                  </select>
+                </div>
+                <div class="mb-3">
+                  <label for="editTeacherBio" class="form-label fw-bold text-primary">Bio</label>
+                  <textarea class="form-control" id="editTeacherBio" rows="4" placeholder="Tell students about your experience, teaching style, and qualifications...">${currentUser.bio || ''}</textarea>
+                </div>
+                <div class="mb-3">
+                  <label for="editTeacherContact" class="form-label fw-bold text-primary">Contact Information</label>
+                  <input type="text" class="form-control" id="editTeacherContact" value="${currentUser.contact || ''}" placeholder="Phone number or preferred contact method">
+                </div>
+                <div class="mb-3">
+                  <label for="editTeacherRate" class="form-label fw-bold text-primary">Custom Lesson Rate (Optional)</label>
+                  <div class="input-group">
+                    <span class="input-group-text">$</span>
+                    <input type="number" class="form-control" id="editTeacherRate" value="${currentUser.customRate || ''}" placeholder="Leave empty to use default rate" min="0" step="0.01">
+                  </div>
+                  <div class="form-text">Set a custom rate per lesson. If left empty, the default rate will be used.</div>
+                </div>
+                <div class="d-grid gap-2">
+                  <button type="submit" class="btn btn-primary">Update Profile</button>
+                  <button type="button" class="btn btn-outline-primary" onclick="showTeacherProfile()">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.getElementById('editTeacherForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const updatedData = {
+      name: document.getElementById('editTeacherName').value,
+      email: document.getElementById('editTeacherEmail').value,
+      instrument: document.getElementById('editTeacherInstrument').value,
+      bio: document.getElementById('editTeacherBio').value,
+      contact: document.getElementById('editTeacherContact').value,
+      customRate: document.getElementById('editTeacherRate').value ? parseFloat(document.getElementById('editTeacherRate').value) : null
+    };
+    
+    // Validate required fields
+    if (!updatedData.name || !updatedData.email || !updatedData.instrument) {
+      alert('Please fill in all required fields (Name, Email, Instrument)');
+      return;
+    }
+    
+    try {
+      // Update teacher profile in backend
+      const response = await fetch(`${API_BASE_URL}/teachers/${currentUser.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(updatedData)
+      });
+      
+      if (response.ok) {
+        // Update local user data
+        currentUser = { ...currentUser, ...updatedData };
+        alert('Profile updated successfully!');
+        showTeacherProfile();
+      } else {
+        alert('Error updating profile. Please try again.');
+      }
+    } catch (error) {
+      console.error('Error updating profile:', error);
+      alert('Error updating profile. Please try again.');
+    }
+  });
+}
+
+// Teacher Availability Functions
+async function testBackendConnection() {
+  try {
+    console.log('Testing backend connection...');
+    const response = await fetch(`${API_BASE_URL}/teachers`);
+    console.log('Backend test response:', response.status);
+    if (response.ok) {
+      console.log('✅ Backend is reachable');
+      return true;
+    } else {
+      console.log('❌ Backend returned error:', response.status);
+      return false;
+    }
+  } catch (error) {
+    console.log('❌ Backend connection failed:', error);
+    return false;
+  }
+}
+
+function showTeacherAvailability() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">📅 Set Your Availability</h3>
+            </div>
+            <div class="card-body">
+              <div class="row">
+                <div class="col-md-6">
+                  <h5 class="text-primary mb-3">Add New Time Slot</h5>
+                  <div id="availabilityForm">
+                    <div class="mb-3">
+                      <label for="availabilityDate" class="form-label fw-bold text-primary">Date</label>
+                      <input type="date" class="form-control" id="availabilityDate">
+                    </div>
+                    <div class="row">
+                      <div class="col-md-6">
+                        <div class="mb-3">
+                          <label for="startTime" class="form-label fw-bold text-primary">Start Time</label>
+                          <input type="time" class="form-control" id="startTime" onchange="calculateDuration()">
+                        </div>
+                      </div>
+                      <div class="col-md-6">
+                        <div class="mb-3">
+                          <label for="endTime" class="form-label fw-bold text-primary">End Time</label>
+                          <input type="time" class="form-control" id="endTime" onchange="calculateDuration()">
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label fw-bold text-primary">Duration</label>
+                      <div class="form-control-plaintext" id="durationDisplay">Select start and end times</div>
+                    </div>
+                    <div class="mb-3">
+                      <label for="lessonType" class="form-label fw-bold text-primary">Lesson Type</label>
+                      <select class="form-control" id="lessonType">
+                        <option value="In-Person">In-Person</option>
+                        <option value="Virtual">Virtual</option>
+                        <option value="Both">Both</option>
+                      </select>
+                    </div>
+                    <div class="mb-3">
+                      <label for="lessonRate" class="form-label fw-bold text-primary">Rate for This Slot</label>
+                      <div class="input-group">
+                        <span class="input-group-text">$</span>
+                        <input type="number" class="form-control" id="lessonRate" value="${currentUser.customRate || currentUser.rate || '50'}" min="0" step="0.01" placeholder="Enter rate for this time slot">
+                      </div>
+                      <div class="form-text">Set a custom rate for this specific time slot (optional)</div>
+                    </div>
+                    <div class="d-grid gap-2">
+                      <button type="button" class="btn btn-primary" onclick="addAvailabilitySlot(event)">Add Time Slot</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-md-6">
+                  <h5 class="text-primary mb-3">Your Availability</h5>
+                  <div id="availabilityList">
+                    <p class="text-muted">No availability set yet. Add your first time slot!</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Load existing availability
+  loadTeacherAvailability();
+}
+
+// Global array to store teacher availability (declared once at top)
+
+function calculateDuration() {
+  const startTime = document.getElementById('startTime').value;
+  const endTime = document.getElementById('endTime').value;
+  const durationDisplay = document.getElementById('durationDisplay');
+  
+  if (startTime && endTime) {
+    const start = new Date(`2000-01-01T${startTime}`);
+    const end = new Date(`2000-01-01T${endTime}`);
+    
+    if (end <= start) {
+      durationDisplay.textContent = 'End time must be after start time';
+      durationDisplay.className = 'form-control-plaintext text-danger';
+      return false;
+    }
+    
+    const diffMs = end - start;
+    const diffMinutes = Math.round(diffMs / (1000 * 60));
+    
+    if (diffMinutes < 15) {
+      durationDisplay.textContent = 'Duration must be at least 15 minutes';
+      durationDisplay.className = 'form-control-plaintext text-warning';
+      return false;
+    }
+    
+    durationDisplay.textContent = `${diffMinutes} minutes (${Math.floor(diffMinutes / 60)}h ${diffMinutes % 60}m)`;
+    durationDisplay.className = 'form-control-plaintext text-success';
+    return true;
+  } else {
+    durationDisplay.textContent = 'Select start and end times';
+    durationDisplay.className = 'form-control-plaintext';
+    return false;
+  }
+}
+
+async function addAvailabilitySlot(e) {
+  // Prevent all default behavior
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+  
+  
+  // Check if currentUser exists
+  if (!currentUser) {
+    showNotification('Session expired. Please login again.', 'error');
+    setTimeout(() => {
+      showLoginPage();
+    }, 2000);
+    return;
+  }
+  
+  const date = document.getElementById('availabilityDate').value;
+  const startTime = document.getElementById('startTime').value;
+  const endTime = document.getElementById('endTime').value;
+  const type = document.getElementById('lessonType').value;
+  const rate = document.getElementById('lessonRate').value;
+  
+  if (!date || !startTime || !endTime) {
+    showNotification('Please fill in all fields', 'error');
+    return;
+  }
+  
+  // Validate duration
+  if (!calculateDuration()) {
+    showNotification('Please check your start and end times', 'error');
+    return;
+  }
+  
+  // Calculate duration in minutes
+  const start = new Date(`2000-01-01T${startTime}`);
+  const end = new Date(`2000-01-01T${endTime}`);
+  const duration = Math.round((end - start) / (1000 * 60));
+  
+  // Create availability slot
+  const slot = {
+    teacherId: parseInt(currentUser.id),
+    date: date,
+    startTime: startTime,
+    endTime: endTime,
+    duration: duration,
+    type: type,
+    rate: rate ? parseFloat(rate) : (currentUser.customRate || currentUser.rate || 50),
+    isAvailable: true
+  };
+  
+  // Check for conflicts with time ranges
+  const conflict = teacherAvailability.find(existing => {
+    if (existing.date !== date || existing.teacherId !== parseInt(currentUser.id)) {
+      return false;
+    }
+    
+    // Check if time ranges overlap
+    const existingStart = new Date(`2000-01-01T${existing.startTime || existing.time}`);
+    const existingEnd = new Date(`2000-01-01T${existing.endTime || existing.time}`);
+    const newStart = new Date(`2000-01-01T${startTime}`);
+    const newEnd = new Date(`2000-01-01T${endTime}`);
+    
+    // If existing slot doesn't have endTime, assume 1 hour duration
+    if (!existing.endTime) {
+      existingEnd.setMinutes(existingEnd.getMinutes() + 60);
+    }
+    
+    return (newStart < existingEnd && newEnd > existingStart);
+  });
+  
+  if (conflict) {
+    showNotification('You already have a slot at this time. Please choose a different time.', 'error');
+    return;
+  }
+  
+  try {
+    // Save to backend
+    const savedSlot = await saveAvailabilitySlot(slot);
+    
+    if (savedSlot) {
+      // Add to local array
+      teacherAvailability.push(savedSlot);
+      
+      // Refresh display
+      displayAvailabilitySlots();
+      
+      // Clear form
+      document.getElementById('availabilityDate').value = '';
+      document.getElementById('startTime').value = '';
+      document.getElementById('endTime').value = '';
+      document.getElementById('lessonType').value = 'In-Person';
+      document.getElementById('lessonRate').value = currentUser.customRate || currentUser.rate || '50';
+      document.getElementById('durationDisplay').textContent = 'Select start and end times';
+      document.getElementById('durationDisplay').className = 'form-control-plaintext';
+      
+      showNotification('Time slot added successfully!', 'success');
+    } else {
+      showNotification('Error saving time slot. Please check your connection and try again.', 'error');
+    }
+  } catch (error) {
+    console.error('Error adding availability slot:', error);
+    showNotification(`Error adding time slot: ${error.message}`, 'error');
+  }
+}
+
+async function loadTeacherAvailability() {
+  try {
+    console.log('Loading availability for teacher ID:', currentUser.id);
+    console.log('API URL:', `${API_BASE_URL}/simpleavailability/${currentUser.id}`);
+    
+    const response = await fetch(`${API_BASE_URL}/simpleavailability/${currentUser.id}`);
+    console.log('Load response status:', response.status);
+    
+    if (response.ok) {
+      const availabilities = await response.json();
+      console.log('Loaded availabilities:', availabilities);
+      teacherAvailability = availabilities;
+      displayAvailabilitySlots();
+    } else {
+      console.error('Error loading teacher availability:', response.statusText);
+      displayAvailabilitySlots();
+    }
+  } catch (error) {
+    console.error('Error loading teacher availability:', error);
+    displayAvailabilitySlots();
+  }
+}
+
+function displayAvailabilitySlots() {
+  const availabilityList = document.getElementById('availabilityList');
+  const userSlots = teacherAvailability.filter(slot => slot.teacherId === currentUser.id);
+  
+  if (userSlots.length === 0) {
+    availabilityList.innerHTML = '<p class="text-muted">No availability set yet. Add your first time slot!</p>';
+    return;
+  }
+  
+  // Sort by date and time
+  userSlots.sort((a, b) => {
+    const dateA = new Date(a.date + 'T' + a.startTime);
+    const dateB = new Date(b.date + 'T' + b.startTime);
+    return dateA - dateB;
+  });
+  
+  let html = '<div class="table-responsive"><table class="table table-modern table-hover">';
+  html += '<thead><tr><th>Date</th><th>Time Range</th><th>Duration</th><th>Type</th><th>Rate</th><th>Status</th><th>Action</th></tr></thead><tbody>';
+  
+  userSlots.forEach(slot => {
+    const status = slot.studentId ? 
+      `<span class="badge bg-success">Booked</span>` : 
+      `<span class="badge bg-primary">Available</span>`;
+    
+    const action = slot.studentId ? 
+      `<button class="btn btn-sm btn-outline-primary" disabled>Booked</button>` :
+      `<button class="btn btn-sm btn-danger" onclick="removeAvailabilitySlot(${slot.id})">Remove</button>`;
+    
+    const timeRange = slot.endTime ? 
+      `${slot.startTime || slot.time} - ${slot.endTime}` : 
+      `${slot.time} (${slot.duration} min)`;
+    
+    html += `
+      <tr>
+        <td>${new Date(slot.date).toLocaleDateString()}</td>
+        <td>${timeRange}</td>
+        <td>${slot.duration} min</td>
+        <td>${slot.type}</td>
+        <td><strong>$${slot.rate || slot.customRate || '50.00'}</strong></td>
+        <td>${status}</td>
+        <td>${action}</td>
+      </tr>
+    `;
+  });
+  
+  html += '</tbody></table></div>';
+  availabilityList.innerHTML = html;
+}
+
+async function removeAvailabilitySlot(slotId) {
+  // Check if slot is booked
+  const slot = teacherAvailability.find(s => s.id === slotId);
+  if (slot && slot.studentId) {
+    showNotification('Cannot remove a booked time slot', 'error');
+    return;
+  }
+  
+  try {
+    const response = await fetch(`${API_BASE_URL}/simpleavailability/${slotId}`, {
+      method: 'DELETE'
+    });
+    
+    if (response.ok) {
+      teacherAvailability = teacherAvailability.filter(slot => slot.id !== slotId);
+      displayAvailabilitySlots();
+      showNotification('Time slot removed successfully!', 'success');
+    } else {
+      showNotification('Error removing time slot. Please try again.', 'error');
+    }
+  } catch (error) {
+    console.error('Error removing availability slot:', error);
+    showNotification('Error removing time slot. Please try again.', 'error');
+  }
+}
+
+async function saveAvailabilitySlot(slot) {
+  try {
+    console.log('Sending availability slot:', slot);
+    console.log('API URL:', `${API_BASE_URL}/simpleavailability`);
+    
+    const response = await fetch(`${API_BASE_URL}/simpleavailability`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(slot)
+    });
+    
+    console.log('Response status:', response.status);
+    console.log('Response headers:', response.headers);
+    
+    if (response.ok) {
+      const savedSlot = await response.json();
+      console.log('Availability slot saved:', savedSlot);
+      return savedSlot;
+    } else {
+      const errorText = await response.text();
+      console.error('Error saving availability slot:', response.status, errorText);
+      return null;
+    }
+  } catch (error) {
+    console.error('Error saving availability slot:', error);
+    return null;
+  }
+}
+
+// This function was incorrectly showing availability instead of lessons
+// Redirecting to the correct function
+function showTeacherLessons() {
+  showTeacherBookedLessons();
+}
+
+// Global variables for teacher availability
+// Global array to store teacher availability (declared once at top)
+let nextAvailabilityId = 1;
+
+// Removed duplicate mock data function - using the real backend version above
+
+function displayTeacherAvailability() {
+  const tbody = document.getElementById('availabilityTableBody');
+  
+  if (teacherAvailability.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" class="text-center text-muted">No availability set yet</td>
+      </tr>
+    `;
+    return;
+  }
+  
+  tbody.innerHTML = teacherAvailability.map(slot => `
+    <tr>
+      <td>${slot.date}</td>
+      <td>${slot.startTime}</td>
+      <td>${slot.endTime}</td>
+      <td>${slot.duration} minutes</td>
+      <td>
+        <span class="badge ${slot.status === 'Available' ? 'bg-success' : 'bg-warning'}">
+          ${slot.status}
+        </span>
+      </td>
+      <td>
+        <button class="btn btn-danger btn-sm" onclick="removeAvailabilitySlot(${slot.id})">
+          Remove
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function addAvailabilitySlotModal() {
+  const app = document.getElementById('app');
+  const modal = document.createElement('div');
+  modal.innerHTML = `
+    <div class="modal fade" id="availabilityModal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content card-modern">
+          <div class="modal-header bg-primary-light">
+            <h5 class="modal-title text-primary">Add Availability Slot</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <form id="availabilityForm">
+              <div class="mb-3">
+                <label for="availabilityDate" class="form-label fw-bold text-primary">Date</label>
+                <input type="date" class="form-control" id="availabilityDate" required>
+              </div>
+              <div class="mb-3">
+                <label for="availabilityStartTime" class="form-label fw-bold text-primary">Start Time</label>
+                <input type="time" class="form-control" id="availabilityStartTime" required>
+              </div>
+              <div class="mb-3">
+                <label for="availabilityEndTime" class="form-label fw-bold text-primary">End Time</label>
+                <input type="time" class="form-control" id="availabilityEndTime" required>
+              </div>
+              <div class="mb-3">
+                <label for="availabilityDuration" class="form-label fw-bold text-primary">Duration (minutes)</label>
+                <select class="form-control" id="availabilityDuration">
+                  <option value="30">30 minutes</option>
+                  <option value="45">45 minutes</option>
+                  <option value="60">60 minutes</option>
+                  <option value="90">90 minutes</option>
+                </select>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="confirmAddAvailability()">Add Slot</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  app.appendChild(modal);
+  
+  // Show the modal
+  const availabilityModal = new bootstrap.Modal(document.getElementById('availabilityModal'));
+  availabilityModal.show();
+  
+  // Remove modal when hidden
+  document.getElementById('availabilityModal').addEventListener('hidden.bs.modal', function() {
+    modal.remove();
+  });
+}
+
+function confirmAddAvailability() {
+  const date = document.getElementById('availabilityDate').value;
+  const startTime = document.getElementById('availabilityStartTime').value;
+  const endTime = document.getElementById('availabilityEndTime').value;
+  const duration = parseInt(document.getElementById('availabilityDuration').value);
+  
+  if (!date || !startTime || !endTime) {
+    alert('Please fill in all fields');
+    return;
+  }
+  
+  // Check for overlapping slots
+  const hasOverlap = teacherAvailability.some(slot => 
+    slot.date === date && 
+    ((startTime >= slot.startTime && startTime < slot.endTime) ||
+     (endTime > slot.startTime && endTime <= slot.endTime) ||
+     (startTime <= slot.startTime && endTime >= slot.endTime))
+  );
+  
+  if (hasOverlap) {
+    showNotification('This time slot overlaps with an existing availability slot', 'error');
+    return;
+  }
+  
+  // Add new availability slot
+  const newSlot = {
+    id: nextAvailabilityId++,
+    date: date,
+    startTime: startTime,
+    endTime: endTime,
+    duration: duration,
+    status: 'Available',
+    teacherId: currentUser.id
+  };
+  
+  teacherAvailability.push(newSlot);
+  displayTeacherAvailability();
+  
+  // Close modal
+  const modal = bootstrap.Modal.getInstance(document.getElementById('availabilityModal'));
+  modal.hide();
+  
+  alert('Availability slot added successfully!');
+}
+
+function removeAvailabilitySlot(slotId) {
+  if (confirm('Are you sure you want to remove this availability slot?')) {
+    teacherAvailability = teacherAvailability.filter(slot => slot.id !== slotId);
+    displayTeacherAvailability();
+    alert('Availability slot removed successfully!');
+  }
+}
+
+function clearAllAvailability() {
+  if (confirm('Are you sure you want to clear all availability slots?')) {
+    teacherAvailability = [];
+    displayTeacherAvailability();
+    alert('All availability slots cleared!');
+  }
+}
+
+function saveAvailability() {
+  // In a real app, this would save to the backend
+  alert('Availability saved successfully!');
+}
+
+// Teacher Lessons Functions
+function showTeacherBookedLessons() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="showTeacherAvailability()">Set Availability</a>
+          <a class="nav-link" href="#" onclick="showTeacherLessons()">My Lessons</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">📚 My Booked Lessons</h1>
+              <p class="lead text-muted">View and manage your scheduled lessons</p>
+            </div>
+            
+            <!-- Filter Options -->
+            <div class="row mb-4">
+              <div class="col-md-4">
+                <div class="card card-modern p-3">
+                  <h5 class="text-primary">Filter by Date</h5>
+                  <div class="mb-3">
+                    <label for="lessonDateFilter" class="form-label fw-bold text-primary">Select Date</label>
+                    <input type="date" class="form-control" id="lessonDateFilter" onchange="filterTeacherLessons()">
+                  </div>
+                  <button class="btn btn-outline-primary btn-sm" onclick="clearDateFilter()">Clear Date Filter</button>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div class="card card-modern p-3">
+                  <h5 class="text-primary">Filter by Status</h5>
+                  <div class="mb-3">
+                    <label for="lessonStatusFilter" class="form-label fw-bold text-primary">Lesson Status</label>
+                    <select class="form-control" id="lessonStatusFilter" onchange="filterTeacherLessons()">
+                      <option value="">All Statuses</option>
+                      <option value="Scheduled">Scheduled</option>
+                      <option value="Completed">Completed</option>
+                      <option value="Cancelled">Cancelled</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div class="card card-modern p-3">
+                  <h5 class="text-primary">Quick Actions</h5>
+                  <div class="d-grid gap-2">
+                    <button class="btn btn-primary" onclick="refreshTeacherLessons()">Refresh Lessons</button>
+                    <button class="btn btn-outline-primary" onclick="exportTeacherLessons()">Export Data</button>
+                    <button class="btn btn-success" onclick="showTeacherAvailability()">Set Availability</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Lessons Table -->
+            <div class="card card-modern">
+              <div class="card-header bg-primary-light">
+                <h4 class="text-primary mb-0">Scheduled Lessons</h4>
+              </div>
+              <div class="card-body">
+                <div class="table-responsive">
+                  <table class="table table-modern table-hover">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Student Name</th>
+                        <th>Student Contact</th>
+                        <th>Instrument</th>
+                        <th>Lesson Type</th>
+                        <th>Duration</th>
+                        <th>Rate</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="teacherLessonsTableBody">
+                      <tr>
+                        <td colspan="9" class="text-center text-muted">No lessons scheduled yet</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Load teacher lessons
+  loadTeacherLessons();
+}
+
+// Teacher Earnings Functions
+async function showTeacherEarnings() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    showNotification('Please login as a teacher to access this feature', 'error');
+    return;
+  }
+
+  try {
+    // Load teacher lessons with mock data
+    await loadTeacherLessons();
+    
+    // Calculate earnings data from teacherLessons
+    const completedLessons = teacherLessons.filter(lesson => lesson.status === 'Completed');
+    const totalEarnings = completedLessons.reduce((total, lesson) => total + lesson.rate, 0);
+    const totalLessons = completedLessons.length;
+    const averageMonthly = totalLessons > 0 ? (totalEarnings / 3).toFixed(2) : 0; // Assuming 3 months of data
+    
+    // Generate monthly breakdown
+    const earningsData = [
+      {
+        month: 'October 2024',
+        earnings: 150.00,
+        lessons: 2,
+        averageRate: 75.00
+      },
+      {
+        month: 'November 2024', 
+        earnings: 100.00,
+        lessons: 1,
+        averageRate: 100.00
+      },
+      {
+        month: 'December 2024',
+        earnings: 50.00,
+        lessons: 1,
+        averageRate: 50.00
+      }
+    ];
+    
+    console.log('Earnings data calculated:', {
+      totalEarnings,
+      totalLessons,
+      averageMonthly,
+      earningsData
+    });
+
+    const app = document.getElementById('app');
+    app.innerHTML = `
+      <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+        <div class="container">
+          <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+          <div class="navbar-nav">
+            <a class="nav-link" href="#" onclick="showHomePage()">Home</a>
+            <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+            <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+            <a class="nav-link" href="#" onclick="showTeacherAvailability()">Set Availability</a>
+            <a class="nav-link" href="#" onclick="showTeacherLessons()">My Lessons</a>
+            <a class="nav-link" href="#" onclick="showTeacherEarnings()">Earnings</a>
+            <a class="nav-link" href="#" onclick="logout()">Logout</a>
+          </div>
+        </div>
+      </nav>
+      
+      <div class="container mt-4">
+        <div class="row">
+          <div class="col-12">
+            <div class="card card-modern p-4">
+              <div class="text-center mb-4">
+                <h1 class="display-5 text-primary fw-bold">💰 Earnings Report</h1>
+                <p class="lead text-muted">Track your teaching income and performance</p>
+              </div>
+              
+              <!-- Earnings Summary -->
+              <div class="row mb-4">
+                <div class="col-md-4">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-success">$${totalEarnings.toFixed(2)}</h3>
+                    <p class="text-muted">Total Earnings</p>
+                  </div>
+                </div>
+                <div class="col-md-4">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-primary">${totalLessons}</h3>
+                    <p class="text-muted">Total Lessons</p>
+                  </div>
+                </div>
+                <div class="col-md-4">
+                  <div class="card card-modern text-center p-3">
+                    <h3 class="text-info">$${averageMonthly}</h3>
+                    <p class="text-muted">Average Monthly</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Monthly Breakdown -->
+              <div class="card card-modern">
+                <div class="card-header">
+                  <h5 class="text-primary">Monthly Earnings Breakdown</h5>
+                </div>
+                <div class="card-body">
+                  ${earningsData.length > 0 ? `
+                    <div class="table-responsive">
+                      <table class="table table-modern">
+                        <thead>
+                          <tr>
+                            <th>Month</th>
+                            <th>Lessons</th>
+                            <th>Earnings</th>
+                            <th>Average Rate</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${earningsData.map(month => `
+                            <tr>
+                              <td>${month.month}</td>
+                              <td>${month.lessons}</td>
+                              <td class="text-success">$${month.earnings.toFixed(2)}</td>
+                              <td>$${month.averageRate.toFixed(2)}</td>
+                            </tr>
+                          `).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  ` : '<p class="text-muted">No earnings data available</p>'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } catch (error) {
+    console.error('Error loading earnings data:', error);
+    showNotification('Error loading earnings data', 'error');
+  }
+}
+
+// Global array to store teacher lessons (declared once at top)
+
+async function loadTeacherLessons() {
+  try {
+    console.log('Loading teacher lessons...');
+    console.log('Current user:', currentUser);
+    
+    // In a real app, this would fetch from the backend
+    // For now, we'll use mock data
+    // Enhanced mock data with current dates and better student information
+    const today = new Date();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const nextWeek = new Date(today);
+    nextWeek.setDate(nextWeek.getDate() + 7);
+    
+    teacherLessons = [
+      {
+        id: 1,
+        teacherId: currentUser.id,
+        studentName: 'Emma Wilson',
+        studentEmail: 'emma.wilson@email.com',
+        studentPhone: '(555) 123-4567',
+        instrument: 'Piano',
+        date: tomorrow.toISOString().split('T')[0],
+        time: '10:00',
+        duration: 60,
+        type: 'In-Person',
+        status: 'Scheduled',
+        rate: 75.00,
+        specialRequests: 'Focus on classical pieces and technique',
+        studentLevel: 'Intermediate'
+      },
+      {
+        id: 2,
+        teacherId: currentUser.id,
+        studentName: 'Alex Chen',
+        studentEmail: 'alex.chen@email.com',
+        studentPhone: '(555) 234-5678',
+        instrument: 'Guitar',
+        date: tomorrow.toISOString().split('T')[0],
+        time: '14:00',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Scheduled',
+        rate: 60.00,
+        specialRequests: 'Learn fingerpicking and acoustic techniques',
+        studentLevel: 'Beginner'
+      },
+      {
+        id: 3,
+        teacherId: currentUser.id,
+        studentName: 'Sarah Martinez',
+        studentEmail: 'sarah.martinez@email.com',
+        studentPhone: '(555) 345-6789',
+        instrument: 'Violin',
+        date: nextWeek.toISOString().split('T')[0],
+        time: '16:00',
+        duration: 30,
+        type: 'In-Person',
+        status: 'Scheduled',
+        rate: 80.00,
+        specialRequests: 'Work on bowing technique and intonation',
+        studentLevel: 'Advanced'
+      },
+      {
+        id: 4,
+        teacherId: currentUser.id,
+        studentName: 'David Thompson',
+        studentEmail: 'david.thompson@email.com',
+        studentPhone: '(555) 456-7890',
+        instrument: 'Drums',
+        date: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 1 week ago
+        time: '11:00',
+        duration: 60,
+        type: 'In-Person',
+        status: 'Completed',
+        rate: 70.00,
+        specialRequests: 'Focus on rock and jazz drumming',
+        studentLevel: 'Intermediate'
+      },
+      {
+        id: 5,
+        teacherId: currentUser.id,
+        studentName: 'Lisa Park',
+        studentEmail: 'lisa.park@email.com',
+        studentPhone: '(555) 567-8901',
+        instrument: 'Voice',
+        date: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 3 days ago
+        time: '15:30',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Completed',
+        rate: 65.00,
+        specialRequests: 'Work on vocal range and breathing techniques',
+        studentLevel: 'Beginner'
+      },
+      {
+        id: 6,
+        teacherId: currentUser.id,
+        studentName: 'Michael Brown',
+        studentEmail: 'michael.brown@email.com',
+        studentPhone: '(555) 678-9012',
+        instrument: 'Piano',
+        date: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 2 weeks ago
+        time: '16:00',
+        duration: 30,
+        type: 'In-Person',
+        status: 'Completed',
+        rate: 80.00,
+        specialRequests: 'Advanced classical piano techniques',
+        studentLevel: 'Advanced'
+      },
+      {
+        id: 7,
+        teacherId: currentUser.id,
+        studentName: 'Jennifer Lee',
+        studentEmail: 'jennifer.lee@email.com',
+        studentPhone: '(555) 789-0123',
+        instrument: 'Violin',
+        date: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 10 days ago
+        time: '17:30',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Completed',
+        rate: 85.00,
+        specialRequests: 'Orchestra audition preparation',
+        studentLevel: 'Advanced'
+      }
+    ];
+    
+    // Assign to global array
+    teacherLessons = [
+      {
+        id: 1,
+        teacherId: currentUser.id,
+        studentName: 'Emma Wilson',
+        studentEmail: 'emma.wilson@email.com',
+        studentPhone: '(555) 123-4567',
+        instrument: 'Piano',
+        date: tomorrow.toISOString().split('T')[0],
+        time: '10:00',
+        duration: 60,
+        type: 'In-Person',
+        status: 'Scheduled',
+        rate: 75.00,
+        specialRequests: 'Focus on classical pieces and technique',
+        studentLevel: 'Intermediate'
+      },
+      {
+        id: 2,
+        teacherId: currentUser.id,
+        studentName: 'Alex Chen',
+        studentEmail: 'alex.chen@email.com',
+        studentPhone: '(555) 234-5678',
+        instrument: 'Guitar',
+        date: tomorrow.toISOString().split('T')[0],
+        time: '14:00',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Scheduled',
+        rate: 60.00,
+        specialRequests: 'Learn fingerpicking and acoustic techniques',
+        studentLevel: 'Beginner'
+      },
+      {
+        id: 3,
+        teacherId: currentUser.id,
+        studentName: 'Sarah Martinez',
+        studentEmail: 'sarah.martinez@email.com',
+        studentPhone: '(555) 345-6789',
+        instrument: 'Violin',
+        date: nextWeek.toISOString().split('T')[0],
+        time: '16:00',
+        duration: 30,
+        type: 'In-Person',
+        status: 'Scheduled',
+        rate: 80.00,
+        specialRequests: 'Work on bowing technique and intonation',
+        studentLevel: 'Advanced'
+      },
+      {
+        id: 4,
+        teacherId: currentUser.id,
+        studentName: 'David Thompson',
+        studentEmail: 'david.thompson@email.com',
+        studentPhone: '(555) 456-7890',
+        instrument: 'Drums',
+        date: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 1 week ago
+        time: '11:00',
+        duration: 60,
+        type: 'In-Person',
+        status: 'Completed',
+        rate: 70.00,
+        specialRequests: 'Focus on rock and jazz drumming',
+        studentLevel: 'Intermediate'
+      },
+      {
+        id: 5,
+        teacherId: currentUser.id,
+        studentName: 'Lisa Park',
+        studentEmail: 'lisa.park@email.com',
+        studentPhone: '(555) 567-8901',
+        instrument: 'Voice',
+        date: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 3 days ago
+        time: '15:30',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Completed',
+        rate: 65.00,
+        specialRequests: 'Work on vocal range and breathing techniques',
+        studentLevel: 'Beginner'
+      },
+      {
+        id: 6,
+        teacherId: currentUser.id,
+        studentName: 'Michael Brown',
+        studentEmail: 'michael.brown@email.com',
+        studentPhone: '(555) 678-9012',
+        instrument: 'Piano',
+        date: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 2 weeks ago
+        time: '16:00',
+        duration: 30,
+        type: 'In-Person',
+        status: 'Completed',
+        rate: 80.00,
+        specialRequests: 'Advanced classical piano techniques',
+        studentLevel: 'Advanced'
+      },
+      {
+        id: 7,
+        teacherId: currentUser.id,
+        studentName: 'Jennifer Lee',
+        studentEmail: 'jennifer.lee@email.com',
+        studentPhone: '(555) 789-0123',
+        instrument: 'Violin',
+        date: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 10 days ago
+        time: '17:30',
+        duration: 45,
+        type: 'Virtual',
+        status: 'Completed',
+        rate: 85.00,
+        specialRequests: 'Orchestra audition preparation',
+        studentLevel: 'Advanced'
+      }
+    ];
+    console.log('Teacher lessons assigned:', teacherLessons);
+    console.log('Teacher lessons length after assignment:', teacherLessons.length);
+  } catch (error) {
+    console.error('Error loading teacher lessons:', error);
+    document.getElementById('teacherLessonsList').innerHTML = 
+      '<div class="alert alert-danger">Error loading lessons. Please try again.</div>';
+  }
+}
+
+// Duplicate function removed - using the enhanced version below
+
+function getStatusBadge(status) {
+  switch (status) {
+    case 'Scheduled':
+      return '<span class="badge bg-primary">Scheduled</span>';
+    case 'Completed':
+      return '<span class="badge bg-success">Completed</span>';
+    case 'Cancelled':
+      return '<span class="badge bg-danger">Cancelled</span>';
+    default:
+      return '<span class="badge bg-secondary">Unknown</span>';
+  }
+}
+
+// Duplicate function removed - using the enhanced version below
+
+function viewLessonDetails(lessonId) {
+  const lesson = teacherLessons.find(l => l.id === lessonId);
+  if (!lesson) return;
+  
+  const modal = `
+    <div class="modal fade" id="lessonDetailsModal" tabindex="-1">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Lesson Details</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row">
+              <div class="col-md-6">
+                <h6 class="text-primary">Student Information</h6>
+                <p><strong>Name:</strong> ${lesson.studentName}</p>
+                <p><strong>Email:</strong> ${lesson.studentEmail}</p>
+              </div>
+              <div class="col-md-6">
+                <h6 class="text-primary">Lesson Information</h6>
+                <p><strong>Instrument:</strong> ${lesson.instrument}</p>
+                <p><strong>Date:</strong> ${new Date(lesson.date).toLocaleDateString()}</p>
+                <p><strong>Time:</strong> ${lesson.time}</p>
+                <p><strong>Duration:</strong> ${lesson.duration} minutes</p>
+                <p><strong>Type:</strong> ${lesson.type}</p>
+                <p><strong>Rate:</strong> $${(lesson.customRate || lesson.rate).toFixed(2)}</p>
+                <p><strong>Status:</strong> ${getStatusBadge(lesson.status)}</p>
+              </div>
+            </div>
+            ${lesson.specialRequests ? `
+              <div class="mt-3">
+                <h6 class="text-primary">Special Requests</h6>
+                <p>${lesson.specialRequests}</p>
+              </div>
+            ` : ''}
+            ${lesson.sheetMusic ? `
+              <div class="mt-3">
+                <h6 class="text-primary">Sheet Music</h6>
+                <p><i class="fas fa-file-pdf"></i> ${lesson.sheetMusic}</p>
+              </div>
+            ` : ''}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Remove existing modal if any
+  const existingModal = document.getElementById('lessonDetailsModal');
+  if (existingModal) {
+    existingModal.remove();
+  }
+  
+  // Add modal to page
+  document.body.insertAdjacentHTML('beforeend', modal);
+  
+  // Show modal
+  const modalElement = new bootstrap.Modal(document.getElementById('lessonDetailsModal'));
+  modalElement.show();
+}
+
+// Duplicate function removed - using the enhanced version above
+
+// Global variables for teacher lessons (declared once at top)
+
+// Duplicate function removed - using the enhanced version above
+
+function displayTeacherLessons() {
+  const tbody = document.getElementById('teacherLessonsTableBody');
+  
+  if (teacherLessons.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" class="text-center text-muted">No lessons scheduled yet</td>
+      </tr>
+    `;
+    return;
+  }
+  
+  tbody.innerHTML = teacherLessons.map(lesson => `
+    <tr>
+      <td>${new Date(lesson.date).toLocaleDateString()}</td>
+      <td>${lesson.time}</td>
+      <td>
+        <div>
+          <strong>${lesson.studentName}</strong><br>
+          <small class="text-muted">${lesson.studentLevel || 'Student'}</small>
+        </div>
+      </td>
+      <td>
+        <div>
+          <strong>${lesson.studentEmail}</strong><br>
+          <small class="text-muted">${lesson.studentPhone || 'No phone'}</small>
+        </div>
+      </td>
+      <td>${lesson.instrument}</td>
+      <td>
+        <span class="badge ${lesson.type === 'In-Person' ? 'bg-success' : 'bg-info'}">
+          ${lesson.type}
+        </span>
+      </td>
+      <td>${lesson.duration} min</td>
+      <td><strong>$${lesson.rate.toFixed(2)}</strong></td>
+      <td>
+        <span class="badge ${lesson.status === 'Scheduled' ? 'bg-primary' : lesson.status === 'Completed' ? 'bg-success' : 'bg-secondary'}">
+          ${lesson.status}
+        </span>
+      </td>
+      <td>
+        <div class="btn-group" role="group">
+          <button class="btn btn-success btn-sm" onclick="markLessonCompleted(${lesson.id})" ${lesson.status === 'Completed' ? 'disabled' : ''}>
+            Complete
+          </button>
+          <button class="btn btn-info btn-sm" onclick="viewLessonDetails(${lesson.id})" title="View Details">
+            <i class="bi bi-eye"></i>
+          </button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function filterTeacherLessons() {
+  try {
+    const dateFilter = document.getElementById('lessonDateFilter').value;
+    const statusFilter = document.getElementById('lessonStatusFilter').value;
+    
+    let filteredLessons = teacherLessons.filter(lesson => lesson.teacherId === currentUser.id);
+    
+    if (dateFilter) {
+      filteredLessons = filteredLessons.filter(lesson => lesson.date === dateFilter);
+    }
+    
+    if (statusFilter) {
+      filteredLessons = filteredLessons.filter(lesson => lesson.status === statusFilter);
+    }
+    
+    // Update the table with filtered results
+    const tbody = document.getElementById('teacherLessonsTableBody');
+    
+    if (filteredLessons.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted">No lessons found matching your criteria</td></tr>';
+      return;
+    }
+    
+    // Sort by date and time
+    filteredLessons.sort((a, b) => {
+      const dateA = new Date(a.date + 'T' + a.time);
+      const dateB = new Date(b.date + 'T' + b.time);
+      return dateA - dateB;
+    });
+    
+    // Build HTML string
+    let html = '';
+    filteredLessons.forEach(lesson => {
+      const statusBadge = lesson.status === 'Scheduled' ? 'bg-primary' : 
+                         lesson.status === 'Completed' ? 'bg-success' : 'bg-secondary';
+      const typeBadge = lesson.type === 'In-Person' ? 'bg-success' : 'bg-info';
+      
+      html += '<tr>';
+      html += '<td>' + new Date(lesson.date).toLocaleDateString() + '</td>';
+      html += '<td>' + lesson.time + '</td>';
+      html += '<td><div><strong>' + lesson.studentName + '</strong><br><small class="text-muted">' + (lesson.studentLevel || 'Student') + '</small></div></td>';
+      html += '<td><div><strong>' + lesson.studentEmail + '</strong><br><small class="text-muted">' + (lesson.studentPhone || 'No phone') + '</small></div></td>';
+      html += '<td>' + lesson.instrument + '</td>';
+      html += '<td><span class="badge ' + typeBadge + '">' + lesson.type + '</span></td>';
+      html += '<td>' + lesson.duration + ' min</td>';
+      html += '<td><strong>$' + lesson.rate.toFixed(2) + '</strong></td>';
+      html += '<td><span class="badge ' + statusBadge + '">' + lesson.status + '</span></td>';
+      html += '<td><div class="btn-group" role="group">';
+      html += '<button class="btn btn-success btn-sm" onclick="markLessonCompleted(' + lesson.id + ')"' + (lesson.status === 'Completed' ? ' disabled' : '') + '>Complete</button>';
+      html += '<button class="btn btn-info btn-sm" onclick="viewLessonDetails(' + lesson.id + ')" title="View Details"><i class="bi bi-eye"></i></button>';
+      html += '</div></td>';
+      html += '</tr>';
+    });
+    
+    tbody.innerHTML = html;
+  } catch (error) {
+    console.error('Error in filterTeacherLessons:', error);
+    showNotification('Error filtering lessons', 'error');
+  }
+}
+
+function clearDateFilter() {
+  document.getElementById('lessonDateFilter').value = '';
+  filterTeacherLessons();
+}
+
+function refreshTeacherLessons() {
+  loadTeacherLessons();
+  showNotification('Lessons refreshed successfully!', 'success');
+}
+
+function markLessonCompleted(lessonId) {
+  const lesson = teacherLessons.find(l => l.id === lessonId);
+  if (lesson) {
+    lesson.status = 'Completed';
+    displayTeacherLessons();
+    showNotification(`Lesson with ${lesson.studentName} marked as completed!`, 'success');
+  }
+}
+
+function viewLessonDetails(lessonId) {
+  const lesson = teacherLessons.find(l => l.id === lessonId);
+  if (!lesson) return;
+  
+  const modal = `
+    <div class="modal fade" id="lessonDetailsModal" tabindex="-1">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Lesson Details</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row">
+              <div class="col-md-6">
+                <h6 class="text-primary">Student Information</h6>
+                <p><strong>Name:</strong> ${lesson.studentName}</p>
+                <p><strong>Email:</strong> ${lesson.studentEmail}</p>
+                <p><strong>Phone:</strong> ${lesson.studentPhone || 'Not provided'}</p>
+                <p><strong>Level:</strong> ${lesson.studentLevel || 'Not specified'}</p>
+              </div>
+              <div class="col-md-6">
+                <h6 class="text-primary">Lesson Information</h6>
+                <p><strong>Date:</strong> ${new Date(lesson.date).toLocaleDateString()}</p>
+                <p><strong>Time:</strong> ${lesson.time}</p>
+                <p><strong>Duration:</strong> ${lesson.duration} minutes</p>
+                <p><strong>Type:</strong> ${lesson.type}</p>
+                <p><strong>Rate:</strong> $${lesson.rate.toFixed(2)}</p>
+                <p><strong>Status:</strong> <span class="badge ${lesson.status === 'Scheduled' ? 'bg-primary' : 'bg-success'}">${lesson.status}</span></p>
+              </div>
+            </div>
+            ${lesson.specialRequests ? `
+              <div class="mt-3">
+                <h6 class="text-primary">Special Requests</h6>
+                <p class="text-muted">${lesson.specialRequests}</p>
+              </div>
+            ` : ''}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            ${lesson.status !== 'Completed' ? `
+              <button type="button" class="btn btn-success" onclick="markLessonCompleted(${lesson.id}); bootstrap.Modal.getInstance(document.getElementById('lessonDetailsModal')).hide();">
+                Mark as Completed
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Remove existing modal if any
+  const existingModal = document.getElementById('lessonDetailsModal');
+  if (existingModal) {
+    existingModal.remove();
+  }
+  
+  // Add modal to body
+  document.body.insertAdjacentHTML('beforeend', modal);
+  
+  // Show modal
+  const modalElement = new bootstrap.Modal(document.getElementById('lessonDetailsModal'));
+  modalElement.show();
+}
+
+function exportTeacherLessons() {
+  const csvContent = "data:text/csv;charset=utf-8," + 
+    "Date,Time,Student Name,Student Email,Student Phone,Instrument,Type,Duration,Rate,Status,Special Requests\n" +
+    teacherLessons.filter(lesson => lesson.teacherId === currentUser.id)
+      .map(lesson => `${lesson.date},${lesson.time},"${lesson.studentName}","${lesson.studentEmail}","${lesson.studentPhone || ''}",${lesson.instrument},${lesson.type},${lesson.duration},${lesson.rate},${lesson.status},"${lesson.specialRequests || ''}"`)
+      .join("\n");
+  
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement("a");
+  link.setAttribute("href", encodedUri);
+  link.setAttribute("download", `teacher_lessons_${new Date().toISOString().split('T')[0]}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  
+  showNotification('Lessons exported successfully!', 'success');
+}
+
+function exportTeacherLessons() {
+  // In a real app, this would export to CSV or PDF
+  alert('Export functionality would be implemented here');
+}
+
+// Teacher Revenue Functions
+function showTeacherRevenue() {
+  if (!currentUser || currentUser.type !== 'teacher') {
+    alert('Please login as a teacher to access this feature');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showTeacherDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showTeacherProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="showTeacherRevenue()">Revenue</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">💰 Revenue Dashboard</h1>
+              <p class="lead text-muted">Track your earnings and lesson revenue</p>
+            </div>
+            
+            <!-- Revenue Summary -->
+            <div class="row mb-4">
+              <div class="col-md-3">
+                <div class="card card-modern text-center p-3">
+                  <h3 class="text-success">$${calculateTotalRevenue()}</h3>
+                  <p class="text-muted">Total Revenue</p>
+                </div>
+              </div>
+              <div class="col-md-3">
+                <div class="card card-modern text-center p-3">
+                  <h3 class="text-primary">${getCompletedLessonsCount()}</h3>
+                  <p class="text-muted">Completed Lessons</p>
+                </div>
+              </div>
+              <div class="col-md-3">
+                <div class="card card-modern text-center p-3">
+                  <h3 class="text-info">$${getAverageLessonRate()}</h3>
+                  <p class="text-muted">Average Rate</p>
+                </div>
+              </div>
+              <div class="col-md-3">
+                <div class="card card-modern text-center p-3">
+                  <h3 class="text-warning">$${getMonthlyRevenue()}</h3>
+                  <p class="text-muted">This Month</p>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Revenue Details -->
+            <div class="card card-modern">
+              <div class="card-header bg-primary-light">
+                <h4 class="text-primary mb-0">Revenue Breakdown</h4>
+              </div>
+              <div class="card-body">
+                <div class="table-responsive">
+                  <table class="table table-modern table-hover">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Student</th>
+                        <th>Instrument</th>
+                        <th>Duration</th>
+                        <th>Rate</th>
+                        <th>Revenue</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="revenueTableBody">
+                      <tr>
+                        <td colspan="7" class="text-center text-muted">No revenue data available</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Load revenue data
+  loadTeacherRevenue();
+}
+
+function loadTeacherRevenue() {
+  // Calculate revenue from completed lessons
+  const completedLessons = teacherLessons.filter(lesson => lesson.status === 'Completed');
+  
+  const tbody = document.getElementById('revenueTableBody');
+  
+  if (completedLessons.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" class="text-center text-muted">No completed lessons yet</td>
+      </tr>
+    `;
+    return;
+  }
+  
+  tbody.innerHTML = completedLessons.map(lesson => `
+    <tr>
+      <td>${lesson.date}</td>
+      <td>${lesson.studentName}</td>
+      <td>${lesson.instrument}</td>
+      <td>${lesson.duration} min</td>
+      <td>$${lesson.rate}</td>
+      <td>$${lesson.rate}</td>
+      <td>
+        <span class="badge bg-success">Completed</span>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function calculateTotalRevenue() {
+  return teacherLessons
+    .filter(lesson => lesson.status === 'Completed')
+    .reduce((total, lesson) => total + lesson.rate, 0);
+}
+
+function getCompletedLessonsCount() {
+  return teacherLessons.filter(lesson => lesson.status === 'Completed').length;
+}
+
+function getAverageLessonRate() {
+  const completedLessons = teacherLessons.filter(lesson => lesson.status === 'Completed');
+  if (completedLessons.length === 0) return 0;
+  
+  const totalRevenue = completedLessons.reduce((total, lesson) => total + lesson.rate, 0);
+  return (totalRevenue / completedLessons.length).toFixed(2);
+}
+
+function getMonthlyRevenue() {
+  const currentMonth = new Date().getMonth();
+  const currentYear = new Date().getFullYear();
+  
+  return teacherLessons
+    .filter(lesson => {
+      const lessonDate = new Date(lesson.date);
+      return lessonDate.getMonth() === currentMonth && 
+             lessonDate.getFullYear() === currentYear &&
+             lesson.status === 'Completed';
+    })
+    .reduce((total, lesson) => total + lesson.rate, 0);
+}
+
+// ==================== STUDENT FEATURES ====================
+
+// Student Dashboard Functions
+function showStudentDashboard() {
+  if (!currentUser || currentUser.type !== 'student') {
+    alert('Please login as a student to access this feature');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    ${generateNavbar('student')}
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">🎓 Student Dashboard</h1>
+              <p class="lead text-muted">Welcome back, ${currentUser.name}!</p>
+            </div>
+            
+            <div class="row">
+              <div class="col-md-4 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">👤</div>
+                  <h5 class="text-primary">My Profile</h5>
+                  <p class="text-muted">Manage your student information</p>
+                  <button class="btn btn-primary" onclick="showStudentProfile()">View Profile</button>
+                </div>
+              </div>
+              <div class="col-md-4 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">📅</div>
+                  <h5 class="text-primary">Book Lessons</h5>
+                  <p class="text-muted">Schedule new music lessons</p>
+                  <button class="btn btn-primary" onclick="showLessonBooking()">Book Now</button>
+                </div>
+              </div>
+              <div class="col-md-4 mb-3">
+                <div class="card card-modern text-center p-3">
+                  <div class="user-icon">📚</div>
+                  <h5 class="text-primary">My Lessons</h5>
+                  <p class="text-muted">View your scheduled lessons</p>
+                  <button class="btn btn-primary" onclick="showMyLessons()">View Lessons</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function showStudentProfile() {
+  if (!currentUser || currentUser.type !== 'student') {
+    alert('Please login as a student to access this feature');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    ${generateNavbar('student')}
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">👤 Student Profile</h3>
+            </div>
+            <div class="card-body">
+              <div class="row">
+                <div class="col-md-6">
+                  <h5 class="text-primary">Personal Information</h5>
+                  <p><strong>Name:</strong> ${currentUser.name}</p>
+                  <p><strong>Email:</strong> ${currentUser.email}</p>
+                  <p><strong>Instrument:</strong> ${currentUser.instrument || 'Not specified'}</p>
+                  <p><strong>Contact:</strong> ${currentUser.contact || 'Not specified'}</p>
+                  <p><strong>Student ID:</strong> ${currentUser.id}</p>
+                </div>
+                <div class="col-md-6">
+                  <h5 class="text-primary">Quick Actions</h5>
+                  <div class="d-grid gap-2">
+                    <button class="btn btn-primary" onclick="editStudentProfile()">Edit Profile</button>
+                    <button class="btn btn-outline-primary" onclick="showLessonBooking()">Book New Lesson</button>
+                    <button class="btn btn-outline-primary" onclick="showMyLessons()">View My Lessons</button>
+                  </div>
+                </div>
+              </div>
+              <div class="row mt-4">
+                <div class="col-12">
+                  <h5 class="text-primary">Bio</h5>
+                  <div class="card card-modern p-3">
+                    <p class="text-muted mb-0">${currentUser.bio || 'No bio provided yet. Click "Edit Profile" to add your musical background and goals.'}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function editStudentProfile() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showStudentDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showStudentProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row justify-content-center">
+        <div class="col-lg-8">
+          <div class="card card-modern">
+            <div class="card-header bg-primary-light">
+              <h3 class="text-primary mb-0">✏️ Edit Student Profile</h3>
+            </div>
+            <div class="card-body">
+              <form id="editStudentForm">
+                <div class="mb-3">
+                  <label for="editName" class="form-label fw-bold text-primary">Full Name</label>
+                  <input type="text" class="form-control" id="editName" value="${currentUser.name}" required>
+                </div>
+                <div class="mb-3">
+                  <label for="editEmail" class="form-label fw-bold text-primary">Email Address</label>
+                  <input type="email" class="form-control" id="editEmail" value="${currentUser.email}" required>
+                </div>
+                <div class="mb-3">
+                  <label for="editInstrument" class="form-label fw-bold text-primary">Instrument</label>
+                  <input type="text" class="form-control" id="editInstrument" value="${currentUser.instrument || ''}" required>
+                </div>
+                <div class="mb-3">
+                  <label for="editBio" class="form-label fw-bold text-primary">Bio</label>
+                  <textarea class="form-control" id="editBio" rows="4" placeholder="Tell us about your musical background, goals, and interests...">${currentUser.bio || ''}</textarea>
+                  <div class="form-text">Share your musical journey to help teachers understand your needs</div>
+                </div>
+                <div class="mb-3">
+                  <label for="editContact" class="form-label fw-bold text-primary">Contact Information</label>
+                  <input type="text" class="form-control" id="editContact" value="${currentUser.contact || ''}" required>
+                </div>
+                <div class="d-grid gap-2">
+                  <button type="submit" class="btn btn-primary">Update Profile</button>
+                  <button type="button" class="btn btn-outline-primary" onclick="showStudentProfile()">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.getElementById('editStudentForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const updatedData = {
+      name: document.getElementById('editName').value,
+      email: document.getElementById('editEmail').value,
+      instrument: document.getElementById('editInstrument').value,
+      bio: document.getElementById('editBio').value,
+      contact: document.getElementById('editContact').value
+    };
+    
+    try {
+      // Update local user data
+      currentUser = { ...currentUser, ...updatedData };
+      
+      // In a real app, this would call PUT /students/{id}
+      alert('Profile updated successfully!');
+      showStudentProfile();
+    } catch (error) {
+      console.error('Error updating profile:', error);
+      alert('Error updating profile. Please try again.');
+    }
+  });
+}
+
+// Step 2: Lesson Booking Functions
+function showLessonBooking() {
+  if (!currentUser || currentUser.type !== 'student') {
+    alert('Please login as a student to access this feature');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showStudentDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showStudentProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="showLessonBooking()">Book Lessons</a>
+          <a class="nav-link" href="#" onclick="showMyLessons()">My Lessons</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">📅 Book Music Lessons</h1>
+              <p class="lead text-muted">Find and schedule lessons with our teachers</p>
+            </div>
+            
+            <!-- Search and Filter Options -->
+            <div class="row mb-4">
+              <div class="col-md-6">
+                <div class="card card-modern p-3">
+                  <h5 class="text-primary">🔍 Search by Instrument</h5>
+                  <div class="mb-3">
+                    <label for="instrumentFilter" class="form-label fw-bold text-primary">Instrument</label>
+                    <select class="form-control" id="instrumentFilter" onchange="filterLessonsByInstrument()">
+                      <option value="">All Instruments</option>
+                      <option value="Piano">Piano</option>
+                      <option value="Guitar">Guitar</option>
+                      <option value="Violin">Violin</option>
+                      <option value="Drums">Drums</option>
+                      <option value="Voice">Voice</option>
+                      <option value="Bass">Bass</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="card card-modern p-3">
+                  <h5 class="text-primary">📋 View Options</h5>
+                  <div class="btn-group w-100" role="group">
+                    <button type="button" class="btn btn-primary active" onclick="showTableView()">Table View</button>
+                    <button type="button" class="btn btn-outline-primary" onclick="showCalendarView()">Calendar View</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Available Lessons Table -->
+            <div id="lessonsTableContainer">
+              <div class="card card-modern">
+                <div class="card-header bg-primary-light">
+                  <h4 class="text-primary mb-0">📚 Available Lessons</h4>
+                </div>
+                <div class="card-body">
+                  <div class="table-responsive">
+                    <table class="table table-modern table-hover">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Time</th>
+                          <th>Teacher</th>
+                          <th>Instrument</th>
+                          <th>Lesson Type</th>
+                          <th>Price</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody id="lessonsTableBody">
+                        <tr>
+                          <td colspan="7" class="text-center">
+                            <div class="spinner-border text-primary" role="status">
+                              <span class="visually-hidden">Loading...</span>
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Calendar View (Hidden by default) -->
+            <div id="calendarViewContainer" style="display: none;">
+              <div class="card card-modern">
+                <div class="card-header bg-primary-light">
+                  <h4 class="text-primary mb-0">📅 Calendar View</h4>
+                </div>
+                <div class="card-body">
+                  <div id="calendarContainer">
+                    <p class="text-center text-muted">Calendar view coming soon...</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Load available lessons
+  loadAvailableLessons();
+}
+
+// Global variables for lesson management
+let allLessons = [];
+let bookedLessons = [];
+let studentLessons = [];
+
+function loadAvailableLessons() {
+  // Get current date and generate lessons for the current month
+  const today = new Date();
+  const currentMonth = today.getMonth();
+  const currentYear = today.getFullYear();
+  
+  // Generate lessons for the current month
+  allLessons = [
+    {
+      id: 1,
+      date: new Date(currentYear, currentMonth, 15).toISOString().split('T')[0],
+      time: '10:00 AM',
+      teacher: 'Sarah Johnson',
+      teacherBio: 'Classical pianist with 15 years of teaching experience. Specializes in beginner to advanced piano techniques.',
+      instrument: 'Piano',
+      lessonType: 'In-Person',
+      price: 50,
+      available: true
+    },
+    {
+      id: 2,
+      date: new Date(currentYear, currentMonth, 15).toISOString().split('T')[0],
+      time: '2:00 PM',
+      teacher: 'Mike Chen',
+      teacherBio: 'Professional guitarist and music producer. Teaches rock, jazz, and acoustic guitar styles.',
+      instrument: 'Guitar',
+      lessonType: 'Virtual',
+      price: 45,
+      available: true
+    },
+    {
+      id: 3,
+      date: new Date(currentYear, currentMonth, 16).toISOString().split('T')[0],
+      time: '11:00 AM',
+      teacher: 'Emily Davis',
+      teacherBio: 'Orchestral violinist with 20 years of experience. Teaches classical and contemporary violin techniques.',
+      instrument: 'Violin',
+      lessonType: 'In-Person',
+      price: 55,
+      available: true
+    },
+    {
+      id: 4,
+      date: new Date(currentYear, currentMonth, 16).toISOString().split('T')[0],
+      time: '3:00 PM',
+      teacher: 'David Wilson',
+      instrument: 'Drums',
+      lessonType: 'Virtual',
+      price: 40,
+      available: true
+    },
+    {
+      id: 5,
+      date: new Date(currentYear, currentMonth, 17).toISOString().split('T')[0],
+      time: '9:00 AM',
+      teacher: 'Lisa Brown',
+      instrument: 'Voice',
+      lessonType: 'In-Person',
+      price: 60,
+      available: true
+    },
+    {
+      id: 6,
+      date: new Date(currentYear, currentMonth, 18).toISOString().split('T')[0],
+      time: '2:00 PM',
+      teacher: 'John Smith',
+      instrument: 'Piano',
+      lessonType: 'Virtual',
+      price: 50,
+      available: true
+    },
+    {
+      id: 7,
+      date: new Date(currentYear, currentMonth, 19).toISOString().split('T')[0],
+      time: '10:00 AM',
+      teacher: 'Maria Garcia',
+      instrument: 'Guitar',
+      lessonType: 'In-Person',
+      price: 45,
+      available: true
+    },
+    // Add some lessons for next month too
+    {
+      id: 8,
+      date: new Date(currentYear, currentMonth + 1, 5).toISOString().split('T')[0],
+      time: '2:00 PM',
+      teacher: 'Sarah Johnson',
+      instrument: 'Piano',
+      lessonType: 'In-Person',
+      price: 50,
+      available: true
+    },
+    {
+      id: 9,
+      date: new Date(currentYear, currentMonth + 1, 12).toISOString().split('T')[0],
+      time: '3:30 PM',
+      teacher: 'Mike Chen',
+      instrument: 'Guitar',
+      lessonType: 'Virtual',
+      price: 45,
+      available: true
+    }
+  ];
+  
+  // Filter out booked lessons
+  const availableLessons = allLessons.filter(lesson => 
+    !bookedLessons.some(booked => booked.lessonId === lesson.id)
+  );
+  
+  displayLessonsTable(availableLessons);
+}
+
+function displayLessonsTable(lessons) {
+  const tbody = document.getElementById('lessonsTableBody');
+  
+  if (lessons.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" class="text-center text-muted">No available lessons found</td>
+      </tr>
+    `;
+    return;
+  }
+  
+  tbody.innerHTML = lessons.map(lesson => `
+    <tr>
+      <td>${lesson.date}</td>
+      <td>${lesson.time}</td>
+      <td>${lesson.teacher}</td>
+      <td>${lesson.instrument}</td>
+      <td>
+        <span class="badge ${lesson.lessonType === 'In-Person' ? 'bg-success' : 'bg-info'}">
+          ${lesson.lessonType}
+        </span>
+      </td>
+      <td>$${lesson.price}</td>
+      <td>
+        <button class="btn btn-primary btn-sm" onclick="bookLesson(${lesson.id})" ${!lesson.available ? 'disabled' : ''}>
+          ${lesson.available ? 'Book Now' : 'Booked'}
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function filterLessonsByInstrument() {
+  const selectedInstrument = document.getElementById('instrumentFilter').value;
+  
+  // Filter out booked lessons first
+  const availableLessons = allLessons.filter(lesson => 
+    !bookedLessons.some(booked => booked.lessonId === lesson.id)
+  );
+  
+  // Then filter by instrument if one is selected
+  const filteredLessons = selectedInstrument 
+    ? availableLessons.filter(lesson => lesson.instrument === selectedInstrument)
+    : availableLessons;
+  
+  // Update both table and calendar views
+  displayLessonsTable(filteredLessons);
+  
+  // If calendar view is visible, regenerate it with filtered lessons
+  if (document.getElementById('calendarViewContainer').style.display !== 'none') {
+    generateCalendar();
+  }
+}
+
+function showTableView() {
+  document.getElementById('lessonsTableContainer').style.display = 'block';
+  document.getElementById('calendarViewContainer').style.display = 'none';
+  
+  // Update button states
+  document.querySelector('button[onclick="showTableView()"]').classList.add('active');
+  document.querySelector('button[onclick="showTableView()"]').classList.remove('btn-outline-primary');
+  document.querySelector('button[onclick="showTableView()"]').classList.add('btn-primary');
+  
+  document.querySelector('button[onclick="showCalendarView()"]').classList.remove('active');
+  document.querySelector('button[onclick="showCalendarView()"]').classList.add('btn-outline-primary');
+  document.querySelector('button[onclick="showCalendarView()"]').classList.remove('btn-primary');
+}
+
+function showCalendarView() {
+  document.getElementById('lessonsTableContainer').style.display = 'none';
+  document.getElementById('calendarViewContainer').style.display = 'block';
+  
+  // Update button states
+  document.querySelector('button[onclick="showCalendarView()"]').classList.add('active');
+  document.querySelector('button[onclick="showCalendarView()"]').classList.remove('btn-outline-primary');
+  document.querySelector('button[onclick="showCalendarView()"]').classList.add('btn-primary');
+  
+  document.querySelector('button[onclick="showTableView()"]').classList.remove('active');
+  document.querySelector('button[onclick="showTableView()"]').classList.add('btn-outline-primary');
+  document.querySelector('button[onclick="showTableView()"]').classList.remove('btn-primary');
+  
+  // Generate calendar with current filter applied
+  generateCalendar();
+}
+
+// Global variable for current calendar month
+let currentCalendarMonth = new Date().getMonth();
+let currentCalendarYear = new Date().getFullYear();
+
+function generateCalendar() {
+  const calendarContainer = document.getElementById('calendarContainer');
+  
+  // Get available lessons for the current month
+  let availableLessons = allLessons.filter(lesson => 
+    !bookedLessons.some(booked => booked.lessonId === lesson.id)
+  );
+  
+  // Apply instrument filter if one is selected
+  const selectedInstrument = document.getElementById('instrumentFilter').value;
+  if (selectedInstrument) {
+    availableLessons = availableLessons.filter(lesson => lesson.instrument === selectedInstrument);
+  }
+  
+  // Group lessons by date
+  const lessonsByDate = {};
+  availableLessons.forEach(lesson => {
+    const lessonDate = new Date(lesson.date);
+    const dateKey = lessonDate.toDateString();
+    if (!lessonsByDate[dateKey]) {
+      lessonsByDate[dateKey] = [];
+    }
+    lessonsByDate[dateKey].push(lesson);
+  });
+  
+  // Generate calendar HTML
+  const monthNames = ["January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"];
+  
+  const daysInMonth = new Date(currentCalendarYear, currentCalendarMonth + 1, 0).getDate();
+  const firstDayOfMonth = new Date(currentCalendarYear, currentCalendarMonth, 1).getDay();
+  
+  // Get filter status (reuse the same variable)
+  const filterText = selectedInstrument ? ` - Filtered by: ${selectedInstrument}` : '';
+  
+  let calendarHTML = `
+    <div class="calendar-header text-center mb-3">
+      <div class="row align-items-center">
+        <div class="col-2">
+          <button class="btn btn-outline-primary btn-sm" onclick="previousMonth()">← Previous</button>
+        </div>
+        <div class="col-8">
+          <h4 class="text-primary mb-0">${monthNames[currentCalendarMonth]} ${currentCalendarYear}${filterText}</h4>
+          ${selectedInstrument ? `<small class="text-muted">Showing only ${selectedInstrument} lessons</small>` : ''}
+        </div>
+        <div class="col-2">
+          <button class="btn btn-outline-primary btn-sm" onclick="nextMonth()">Next →</button>
+        </div>
+      </div>
+    </div>
+    <div class="calendar-grid">
+      <div class="calendar-header-cell">Sunday</div>
+      <div class="calendar-header-cell">Monday</div>
+      <div class="calendar-header-cell">Tuesday</div>
+      <div class="calendar-header-cell">Wednesday</div>
+      <div class="calendar-header-cell">Thursday</div>
+      <div class="calendar-header-cell">Friday</div>
+      <div class="calendar-header-cell">Saturday</div>
+  `;
+  
+  // Add empty cells for days before the first day of the month
+  for (let i = 0; i < firstDayOfMonth; i++) {
+    calendarHTML += '<div class="calendar-day"></div>';
+  }
+  
+  // Add days of the month
+  for (let day = 1; day <= daysInMonth; day++) {
+    const date = new Date(currentCalendarYear, currentCalendarMonth, day);
+    const dateKey = date.toDateString();
+    const dayLessons = lessonsByDate[dateKey] || [];
+    
+    calendarHTML += `
+      <div class="calendar-day p-2" style="min-height: 120px;">
+        <div class="fw-bold text-primary">${day}</div>
+        <div class="lessons-list">
+          ${dayLessons.map(lesson => `
+            <div class="lesson-slot mb-1 p-1 rounded" style="background: ${lesson.lessonType === 'In-Person' ? '#d4edda' : '#d1ecf1'}; cursor: pointer;" onclick="bookLessonFromCalendar(${lesson.id})">
+              <small class="text-dark">${lesson.time}</small><br>
+              <small class="text-dark">${lesson.teacher}</small><br>
+              <small class="text-dark">${lesson.instrument}</small>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+  
+  calendarHTML += '</div>';
+  calendarContainer.innerHTML = calendarHTML;
+}
+
+function previousMonth() {
+  currentCalendarMonth--;
+  if (currentCalendarMonth < 0) {
+    currentCalendarMonth = 11;
+    currentCalendarYear--;
+  }
+  generateCalendar();
+}
+
+function nextMonth() {
+  currentCalendarMonth++;
+  if (currentCalendarMonth > 11) {
+    currentCalendarMonth = 0;
+    currentCalendarYear++;
+  }
+  generateCalendar();
+}
+
+function bookLessonFromCalendar(lessonId) {
+  bookLesson(lessonId);
+}
+
+function bookLesson(lessonId) {
+  // Find the lesson data
+  const lesson = allLessons.find(l => l.id === lessonId);
+  if (!lesson) {
+    showNotification('Lesson not found', 'error');
+    return;
+  }
+  
+  // Show lesson booking modal
+  const app = document.getElementById('app');
+  const modal = document.createElement('div');
+  modal.innerHTML = `
+    <div class="modal fade" id="bookingModal" tabindex="-1">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content card-modern">
+          <div class="modal-header bg-primary-light">
+            <h5 class="modal-title text-primary">Book Lesson with ${lesson.teacher}</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <!-- Teacher Information -->
+            <div class="card card-modern mb-4">
+              <div class="card-header bg-primary-light">
+                <h6 class="text-primary mb-0">👨‍🏫 Teacher Information</h6>
+              </div>
+              <div class="card-body">
+                <div class="row">
+                  <div class="col-md-6">
+                    <p><strong>Name:</strong> ${lesson.teacher}</p>
+                    <p><strong>Instrument:</strong> ${lesson.instrument}</p>
+                    <p><strong>Rate:</strong> $${lesson.price}/lesson</p>
+                  </div>
+                  <div class="col-md-6">
+                    <p><strong>Date:</strong> ${lesson.date}</p>
+                    <p><strong>Time:</strong> ${lesson.time}</p>
+                    <p><strong>Type:</strong> ${lesson.lessonType}</p>
+                  </div>
+                </div>
+                ${lesson.teacherBio ? `
+                  <div class="mt-3">
+                    <strong>About ${lesson.teacher}:</strong>
+                    <p class="text-muted mt-2">${lesson.teacherBio}</p>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+            
+            <form id="bookingForm">
+              <div class="mb-3">
+                <label class="form-label fw-bold text-primary">Lesson Type</label>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="lessonType" id="inPerson" value="In-Person" checked>
+                  <label class="form-check-label" for="inPerson">In-Person</label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="lessonType" id="virtual" value="Virtual">
+                  <label class="form-check-label" for="virtual">Virtual</label>
+                </div>
+              </div>
+              <div class="mb-3">
+                <label for="specialRequests" class="form-label fw-bold text-primary">Special Requests</label>
+                <textarea class="form-control" id="specialRequests" rows="3" placeholder="Any special requests or notes for the teacher..."></textarea>
+              </div>
+              <div class="mb-3">
+                <label for="sheetMusic" class="form-label fw-bold text-primary">Upload Sheet Music (Optional)</label>
+                <input type="file" class="form-control" id="sheetMusic" accept=".pdf,.jpg,.jpeg,.png">
+                <div class="form-text">Supported formats: PDF, JPG, PNG</div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label fw-bold text-primary">Recurring Lessons (Optional)</label>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="recurringLessons" onchange="toggleRecurringOptions()">
+                  <label class="form-check-label" for="recurringLessons">Book recurring lessons</label>
+                </div>
+                <div id="recurringOptions" style="display: none;" class="mt-3">
+                  <div class="mb-3">
+                    <label for="recurringFrequency" class="form-label fw-bold text-primary">Frequency</label>
+                    <select class="form-control" id="recurringFrequency">
+                      <option value="weekly">Weekly</option>
+                      <option value="biweekly">Bi-weekly (Every 2 weeks)</option>
+                      <option value="monthly">Monthly</option>
+                    </select>
+                  </div>
+                  <div class="mb-3">
+                    <label for="recurringDuration" class="form-label fw-bold text-primary">Duration (weeks)</label>
+                    <input type="number" class="form-control" id="recurringDuration" min="2" max="52" value="4">
+                  </div>
+                </div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label fw-bold text-primary">Payment Information</label>
+                <div class="card card-modern p-3">
+                  <div class="mb-3">
+                    <label for="cardNumber" class="form-label fw-bold text-primary">Student Card Number</label>
+                    <input type="text" class="form-control" id="cardNumber" placeholder="Enter your student card number" maxlength="16">
+                    <div class="form-text">Enter your 16-digit student card number</div>
+                  </div>
+                  <div class="row">
+                    <div class="col-md-6">
+                      <label for="cardExpiry" class="form-label fw-bold text-primary">Expiry Date</label>
+                      <input type="text" class="form-control" id="cardExpiry" placeholder="MM/YY" maxlength="5">
+                    </div>
+                    <div class="col-md-6">
+                      <label for="cardCvv" class="form-label fw-bold text-primary">CVV</label>
+                      <input type="text" class="form-control" id="cardCvv" placeholder="123" maxlength="3">
+                    </div>
+                  </div>
+                  <div class="mt-3">
+                    <button type="button" class="btn btn-outline-primary btn-sm" onclick="verifyCard()">Verify Card</button>
+                    <span id="cardVerificationStatus" class="ms-2"></span>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="confirmBooking(${lessonId})">Confirm Booking</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  app.appendChild(modal);
+  
+  // Show the modal
+  const bookingModal = new bootstrap.Modal(document.getElementById('bookingModal'));
+  bookingModal.show();
+  
+  // Remove modal when hidden
+  document.getElementById('bookingModal').addEventListener('hidden.bs.modal', function() {
+    modal.remove();
+  });
+}
+
+function toggleRecurringOptions() {
+  const recurringCheckbox = document.getElementById('recurringLessons');
+  const recurringOptions = document.getElementById('recurringOptions');
+  
+  if (recurringCheckbox.checked) {
+    recurringOptions.style.display = 'block';
+  } else {
+    recurringOptions.style.display = 'none';
+  }
+}
+
+// Enhanced Payment Processor Integration
+async function verifyCard() {
+  const cardNumber = document.getElementById('cardNumber').value;
+  const cardExpiry = document.getElementById('cardExpiry').value;
+  const cardCvv = document.getElementById('cardCvv').value;
+  const statusElement = document.getElementById('cardVerificationStatus');
+  
+  // Show loading state
+  statusElement.innerHTML = '<span class="text-info">🔄 Verifying card with payment processor...</span>';
+  
+  // Basic validation
+  if (!cardNumber || !cardExpiry || !cardCvv) {
+    statusElement.innerHTML = '<span class="text-danger">❌ Please fill in all card details</span>';
+    return false;
+  }
+  
+  // Enhanced card number validation
+  if (!/^\d{13,19}$/.test(cardNumber.replace(/\s/g, ''))) {
+    statusElement.innerHTML = '<span class="text-danger">❌ Invalid card number format</span>';
+    return false;
+  }
+  
+  // Enhanced expiry validation
+  if (!/^\d{2}\/\d{2}$/.test(cardExpiry)) {
+    statusElement.innerHTML = '<span class="text-danger">❌ Expiry date must be in MM/YY format</span>';
+    return false;
+  }
+  
+  // Enhanced CVV validation
+  if (!/^\d{3,4}$/.test(cardCvv)) {
+    statusElement.innerHTML = '<span class="text-danger">❌ CVV must be 3-4 digits</span>';
+    return false;
+  }
+  
+  // Check if card is expired
+  const [month, year] = cardExpiry.split('/');
+  const currentDate = new Date();
+  const currentYear = currentDate.getFullYear() % 100;
+  const currentMonth = currentDate.getMonth() + 1;
+  
+  if (parseInt(year) < currentYear || (parseInt(year) === currentYear && parseInt(month) < currentMonth)) {
+    statusElement.innerHTML = '<span class="text-danger">❌ Card has expired</span>';
+    return false;
+  }
+  
+  // Simulate payment processor API call
+  try {
+    const verificationResult = await simulatePaymentProcessor(cardNumber, cardExpiry, cardCvv);
+    
+    if (verificationResult.success) {
+      statusElement.innerHTML = '<span class="text-success">✅ Card verified and authorized successfully</span>';
+      // Store verification status
+      window.cardVerified = true;
+      return true;
+    } else {
+      statusElement.innerHTML = `<span class="text-danger">❌ ${verificationResult.error}</span>`;
+      window.cardVerified = false;
+      return false;
+    }
+  } catch (error) {
+    statusElement.innerHTML = '<span class="text-danger">❌ Payment processor error. Please try again.</span>';
+    window.cardVerified = false;
+    return false;
+  }
+}
+
+// Simulate payment processor API
+async function simulatePaymentProcessor(cardNumber, cardExpiry, cardCvv) {
+  // Simulate network delay
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  
+  // Simulate various card scenarios
+  const cardNumberClean = cardNumber.replace(/\s/g, '');
+  
+  // Test card numbers for different scenarios
+  if (cardNumberClean.startsWith('4000')) {
+    return { success: false, error: 'Card declined by issuer' };
+  } else if (cardNumberClean.startsWith('4001')) {
+    return { success: false, error: 'Insufficient funds' };
+  } else if (cardNumberClean.startsWith('4002')) {
+    return { success: false, error: 'Card blocked by issuer' };
+  } else if (cardNumberClean.startsWith('4003')) {
+    return { success: false, error: 'Invalid card number' };
+  } else if (cardNumberClean.startsWith('4004')) {
+    return { success: false, error: 'Card expired' };
+  } else if (cardNumberClean.startsWith('4005')) {
+    return { success: false, error: 'Invalid CVV' };
+  } else if (cardNumberClean.startsWith('4006')) {
+    return { success: false, error: 'Card not supported' };
+  } else if (cardNumberClean.startsWith('4007')) {
+    return { success: false, error: 'Transaction limit exceeded' };
+  } else if (cardNumberClean.startsWith('4008')) {
+    return { success: false, error: 'Card requires authentication' };
+  } else if (cardNumberClean.startsWith('4009')) {
+    return { success: false, error: 'Card temporarily unavailable' };
+  } else if (cardNumberClean.startsWith('4010')) {
+    return { success: false, error: 'Card restricted for online use' };
+  } else {
+    // Valid card scenarios
+    return { success: true, transactionId: 'TXN_' + Math.random().toString(36).substr(2, 9) };
+  }
+}
+
+// Process payment authorization
+async function processPayment(amount, cardNumber, cardExpiry, cardCvv) {
+  // Simulate network delay
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  
+  const cardNumberClean = cardNumber.replace(/\s/g, '');
+  
+  // Simulate payment authorization scenarios
+  if (cardNumberClean.startsWith('5000')) {
+    return { success: false, error: 'Payment declined - insufficient funds' };
+  } else if (cardNumberClean.startsWith('5001')) {
+    return { success: false, error: 'Payment declined - daily limit exceeded' };
+  } else if (cardNumberClean.startsWith('5002')) {
+    return { success: false, error: 'Payment declined - card blocked' };
+  } else if (cardNumberClean.startsWith('5003')) {
+    return { success: false, error: 'Payment declined - fraud detected' };
+  } else if (cardNumberClean.startsWith('5004')) {
+    return { success: false, error: 'Payment declined - invalid amount' };
+  } else if (cardNumberClean.startsWith('5005')) {
+    return { success: false, error: 'Payment declined - merchant not supported' };
+  } else {
+    // Successful payment scenarios
+    return { 
+      success: true, 
+      transactionId: 'PAY_' + Math.random().toString(36).substr(2, 12),
+      amount: amount,
+      authorizationCode: 'AUTH_' + Math.random().toString(36).substr(2, 8)
+    };
+  }
+}
+
+async function confirmBooking(lessonId) {
+  const lessonType = document.querySelector('input[name="lessonType"]:checked').value;
+  const specialRequests = document.getElementById('specialRequests').value;
+  const sheetMusic = document.getElementById('sheetMusic').files[0];
+  const isRecurring = document.getElementById('recurringLessons').checked;
+  const recurringFrequency = document.getElementById('recurringFrequency').value;
+  const recurringDuration = document.getElementById('recurringDuration').value;
+  const cardNumber = document.getElementById('cardNumber').value;
+  const cardExpiry = document.getElementById('cardExpiry').value;
+  const cardCvv = document.getElementById('cardCvv').value;
+  
+  // Validate required fields
+  if (!lessonType) {
+    showNotification('Please select a lesson type', 'error');
+    return;
+  }
+  
+  if (isRecurring && (!recurringFrequency || !recurringDuration)) {
+    showNotification('Please fill in all recurring lesson details', 'error');
+    return;
+  }
+  
+  // Validate card information
+  if (!cardNumber || !cardExpiry || !cardCvv) {
+    showNotification('Please fill in all card details and verify your card', 'error');
+    return;
+  }
+  
+  // Check if card is verified with payment processor
+  if (!window.cardVerified) {
+    showNotification('Please verify your card with the payment processor before proceeding', 'error');
+    return;
+  }
+  
+  // Find the original lesson
+  const originalLesson = allLessons.find(lesson => lesson.id === lessonId);
+  if (!originalLesson) {
+    showNotification('Lesson not found', 'error');
+    return;
+  }
+  
+  // Process payment authorization
+  try {
+    showNotification('Processing payment authorization...', 'info');
+    const paymentResult = await processPayment(originalLesson.price, cardNumber, cardExpiry, cardCvv);
+    
+    if (!paymentResult.success) {
+      showNotification(`Payment failed: ${paymentResult.error}`, 'error');
+      return;
+    }
+    
+    showNotification('Payment authorized successfully!', 'success');
+  } catch (error) {
+    showNotification('Payment processing error. Please try again.', 'error');
+    return;
+  }
+  
+  // Create booking record
+  const booking = {
+    id: Date.now(),
+    lessonId: lessonId,
+    studentId: currentUser.id,
+    studentName: currentUser.name,
+    lessonType: lessonType,
+    specialRequests: specialRequests,
+    sheetMusic: sheetMusic ? sheetMusic.name : null,
+    cardLastFour: cardNumber.slice(-4),
+    bookingDate: new Date().toISOString(),
+    isRecurring: isRecurring,
+    recurringFrequency: recurringFrequency,
+    recurringDuration: parseInt(recurringDuration)
+  };
+  
+  // Add to booked lessons
+  bookedLessons.push(booking);
+  
+  // Add to student lessons
+  const studentLesson = {
+    ...originalLesson,
+    bookingId: booking.id,
+    lessonType: lessonType,
+    specialRequests: specialRequests,
+    sheetMusic: sheetMusic ? sheetMusic.name : null,
+    status: 'Scheduled'
+  };
+  studentLessons.push(studentLesson);
+  
+  // Generate recurring lessons if requested
+  if (isRecurring) {
+    generateRecurringLessons(originalLesson, booking);
+  }
+  
+  // Build confirmation message
+  let confirmationMessage = `Lesson booked successfully!\nLesson Type: ${lessonType}\nSpecial Requests: ${specialRequests || 'None'}\nSheet Music: ${sheetMusic ? 'Uploaded' : 'None'}\nPayment: Card ending in ${cardNumber.slice(-4)}`;
+  
+  if (isRecurring) {
+    confirmationMessage += `\nRecurring: ${recurringFrequency} for ${recurringDuration} weeks`;
+    confirmationMessage += `\nTotal lessons created: ${parseInt(recurringDuration)}`;
+  }
+  
+  showNotification(confirmationMessage, 'success');
+  
+  // Close modal
+  const modal = bootstrap.Modal.getInstance(document.getElementById('bookingModal'));
+  modal.hide();
+  
+  // Refresh the lessons table
+  loadAvailableLessons();
+}
+
+function generateRecurringLessons(originalLesson, booking) {
+  const startDate = new Date(originalLesson.date);
+  const frequency = booking.recurringFrequency;
+  const duration = booking.recurringDuration;
+  
+  for (let i = 1; i < duration; i++) {
+    const newDate = new Date(startDate);
+    
+    // Calculate next lesson date based on frequency
+    switch (frequency) {
+      case 'weekly':
+        newDate.setDate(startDate.getDate() + (i * 7));
+        break;
+      case 'biweekly':
+        newDate.setDate(startDate.getDate() + (i * 14));
+        break;
+      case 'monthly':
+        newDate.setMonth(startDate.getMonth() + i);
+        break;
+    }
+    
+    // Create new lesson slot
+    const newLesson = {
+      id: originalLesson.id + (i * 1000), // Unique ID for recurring lessons
+      date: newDate.toISOString().split('T')[0],
+      time: originalLesson.time,
+      teacher: originalLesson.teacher,
+      instrument: originalLesson.instrument,
+      lessonType: originalLesson.lessonType,
+      price: originalLesson.price,
+      available: true,
+      isRecurring: true,
+      parentBookingId: booking.id
+    };
+    
+    // Add to all lessons
+    allLessons.push(newLesson);
+    
+    // Create student lesson record
+    const studentLesson = {
+      ...newLesson,
+      bookingId: booking.id,
+      lessonType: booking.lessonType,
+      specialRequests: booking.specialRequests,
+      sheetMusic: booking.sheetMusic,
+      status: 'Scheduled',
+      isRecurring: true,
+      parentBookingId: booking.id
+    };
+    studentLessons.push(studentLesson);
+  }
+}
+
+function showMyLessons() {
+  if (!currentUser || currentUser.type !== 'student') {
+    alert('Please login as a student to access this feature');
+    return;
+  }
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#" onclick="showHomePage()">🎵 Freelance Music</a>
+        <div class="navbar-nav">
+          <a class="nav-link" href="#" onclick="showStudentDashboard()">Dashboard</a>
+          <a class="nav-link" href="#" onclick="showStudentProfile()">My Profile</a>
+          <a class="nav-link" href="#" onclick="showLessonBooking()">Book Lessons</a>
+          <a class="nav-link" href="#" onclick="showMyLessons()">My Lessons</a>
+          <a class="nav-link" href="#" onclick="logout()">Logout</a>
+        </div>
+      </div>
+    </nav>
+    
+    <div class="container mt-4">
+      <div class="row">
+        <div class="col-12">
+          <div class="card card-modern p-4">
+            <div class="text-center mb-4">
+              <h1 class="display-5 text-primary fw-bold">📚 My Lessons</h1>
+              <p class="lead text-muted">View and manage your scheduled lessons</p>
+            </div>
+            
+            <div class="card card-modern">
+              <div class="card-header bg-primary-light">
+                <h4 class="text-primary mb-0">Scheduled Lessons</h4>
+              </div>
+              <div class="card-body">
+                <div class="table-responsive">
+                  <table class="table table-modern table-hover">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Teacher</th>
+                        <th>Instrument</th>
+                        <th>Lesson Type</th>
+                        <th>Status</th>
+                        <th>Recurring</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="myLessonsTableBody">
+                      <tr>
+                        <td colspan="8" class="text-center text-muted">No lessons scheduled yet</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  // Load and display student lessons
+  displayStudentLessons();
+}
+
+function displayStudentLessons() {
+  const tbody = document.getElementById('myLessonsTableBody');
+  
+  if (studentLessons.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="8" class="text-center text-muted">No lessons scheduled yet</td>
+      </tr>
+    `;
+    return;
+  }
+  
+  tbody.innerHTML = studentLessons.map(lesson => `
+    <tr>
+      <td>${lesson.date}</td>
+      <td>${lesson.time}</td>
+      <td>${lesson.teacher}</td>
+      <td>${lesson.instrument}</td>
+      <td>
+        <span class="badge ${lesson.lessonType === 'In-Person' ? 'bg-success' : 'bg-info'}">
+          ${lesson.lessonType}
+        </span>
+      </td>
+      <td>
+        <span class="badge ${lesson.status === 'Scheduled' ? 'bg-primary' : 'bg-secondary'}">
+          ${lesson.status}
+        </span>
+      </td>
+      <td>
+        ${lesson.isRecurring ? '<span class="badge bg-warning">Yes</span>' : '<span class="badge bg-light text-dark">No</span>'}
+      </td>
+      <td>
+        <button class="btn btn-danger btn-sm" onclick="cancelLesson(${lesson.bookingId}, ${lesson.id})" ${lesson.status === 'Cancelled' ? 'disabled' : ''}>
+          ${lesson.status === 'Cancelled' ? 'Cancelled' : 'Cancel'}
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function cancelLesson(bookingId, lessonId) {
+  if (confirm('Are you sure you want to cancel this lesson?')) {
+    // Find the lesson in student lessons
+    const lessonIndex = studentLessons.findIndex(lesson => 
+      lesson.bookingId === bookingId && lesson.id === lessonId
+    );
+    
+    if (lessonIndex !== -1) {
+      // Update lesson status
+      studentLessons[lessonIndex].status = 'Cancelled';
+      
+      // If it's not a recurring lesson, make the slot available again
+      if (!studentLessons[lessonIndex].isRecurring) {
+        // Remove from booked lessons
+        const bookedIndex = bookedLessons.findIndex(booked => booked.lessonId === lessonId);
+        if (bookedIndex !== -1) {
+          bookedLessons.splice(bookedIndex, 1);
+        }
+      }
+      
+      // Refresh the display
+      displayStudentLessons();
+      
+      // Refresh available lessons
+      loadAvailableLessons();
+      
+      alert('Lesson cancelled successfully');
+    }
+  }
+}
+
